@@ -329,17 +329,26 @@ private struct FlatHoverButtonLabel: View {
     }
 }
 
-/// Central design tokens for the MacIDM UI: a flat, line-first look with a
-/// youthful but desaturated palette. Every view pulls semantic colors from
+/// Central design tokens for the MacIDM UI: a layered-card look (solid
+/// surfaces separated by lightness, soft filled cards, per-category file
+/// colors) with a youthful but desaturated palette; see product-spec §4.0. Every view pulls semantic colors from
 /// here instead of raw `.blue`/`.green`/`.red`, so the app stays consistent
 /// and the palette can evolve in one place.
 enum AppTheme {
-    /// Brand accent: a soft indigo that reads modern in light and dark mode
-    /// without the saturated system-blue heaviness. Also drives the system
-    /// selection highlight (via the app-wide `.tint`), the sidebar filter
-    /// selection, the "Open file" hover color, and the download progress
-    /// bar tint — one color for every interactive/accent surface.
-    static let accent = Color(red: 0.357, green: 0.424, blue: 0.941)
+    /// Brand accent: #5B6CF0 light / #5F6BCB dark. SwiftUI `.tint` does NOT
+    /// reach the task table's selected rows: those follow the bundle accent
+    /// (`Resources/AccentColor.xcassets`, compiled by build-debug-app.sh into
+    /// NSAccentColorName with the same two values; keep them in sync), and
+    /// only when the system accent is set to Multicolor. Also drives the
+    /// sidebar filter selection, the "Open file" hover color, filled primary buttons, the
+    /// switch track, and the download progress bar tint — one color for
+    /// every interactive/accent surface. The light indigo (HSL saturation
+    /// 83%) glared on dark surfaces, so dark mode uses a calmer indigo
+    /// (saturation ~51%) of the same hue that still keeps 4.7:1 against the
+    /// white labels of filled buttons (light value: 4.3:1). Appearance
+    /// dynamic, so `.opacity(_:)` derivatives such as `selectionFill`
+    /// resolve per appearance too.
+    static let accent = dynamicColor(light: 0x5B6CF0, dark: 0x5F6BCB)
 
     /// Shared navigation/list selection treatment. Keeping both surfaces on
     /// the same token makes a selected task read like the selected sidebar
@@ -354,9 +363,176 @@ enum AppTheme {
     /// Paused / needs-attention states.
     static let warning = Color(red: 0.85, green: 0.58, blue: 0.20)
 
-    /// Small radii only — the look is flat and linear, not bubbly.
+    // MARK: Text tokens
+    //
+    // The bright tokens above are tuned for icons, fills, and progress bars;
+    // as text they fall below WCAG AA on white (success 2.9:1, warning
+    // 2.6:1, danger 3.8:1, accent 4.3:1). Text uses these per-appearance
+    // pairs instead: ≥4.5:1 on white and on the light zebra row (#F4F5F5);
+    // softer, less saturated tints in dark mode that stay ≥4.5:1 on the
+    // window surface (#323232), the table base (#1E1E1E), and the dark card
+    // fill (#3C3C3C). Values track BrowserExtension tokens.css where those
+    // already pass on every surface.
+
+    /// Accent-colored text and links: #4C5BE0 light / #A0A6DC dark. The
+    /// dark tint is desaturated to match the calmer dark accent and keeps
+    /// 7.1:1 on #1E1E1E, 5.5:1 on #323232 and 4.7:1 on #3C3C3C.
+    static let accentText = dynamicColor(light: 0x4C5BE0, dark: 0xA0A6DC)
+    /// Positive status text: #1F7A52 light / #7CC9A2 dark.
+    static let successText = dynamicColor(light: 0x1F7A52, dark: 0x7CC9A2)
+    /// Failure / destructive text: #C9353B light / #F28B8F dark.
+    static let dangerText = dynamicColor(light: 0xC9353B, dark: 0xF28B8F)
+    /// Needs-attention text: #9A5B00 light / #E3AA55 dark.
+    static let warningText = dynamicColor(light: 0x9A5B00, dark: 0xE3AA55)
+
+    // MARK: Card surfaces
+    //
+    // Light mode keeps the flat look: no fill (the white window surface
+    // shows through) and a 10% hairline. Dark mode expresses hierarchy by
+    // lightness instead — a card is one step lighter than its surface
+    // (#323232 → ≈#3C3C3C) and the outline softens, so the detail pane no
+    // longer reads as a stack of wireframes.
+
+    static let cardFill = dynamic { isDark in
+        isDark ? NSColor(white: 1, alpha: 0.05) : NSColor(white: 1, alpha: 0)
+    }
+    static let cardStroke = dynamic { isDark in
+        isDark ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.10)
+    }
+
+    /// Status notices (error, missing file, media warning) keep their tinted
+    /// box in light mode; in dark mode a saturated tint over the dark
+    /// surface read as a red/brown slab, so the card turns neutral (the
+    /// regular card fill/stroke) and only the icon and title carry the
+    /// status color.
+    static let dangerNoticeFill = notice(red: 0.88, green: 0.32, blue: 0.34, lightAlpha: 0.05, darkWhite: 0.05)
+    static let dangerNoticeStroke = notice(red: 0.88, green: 0.32, blue: 0.34, lightAlpha: 0.25, darkWhite: 0.07)
+    static let warningNoticeFill = notice(red: 0.85, green: 0.58, blue: 0.20, lightAlpha: 0.08, darkWhite: 0.05)
+    static let warningNoticeStroke = notice(red: 0.85, green: 0.58, blue: 0.20, lightAlpha: 0.25, darkWhite: 0.07)
+
+    /// Appearance-dynamic color, resolved by AppKit per view appearance
+    /// (same mechanism as `windowSurfaceNSColor`), so no view needs to read
+    /// `colorScheme` to pick a token.
+    private static func dynamic(_ provider: @escaping @Sendable (_ isDark: Bool) -> NSColor) -> Color {
+        Color(
+            nsColor: NSColor(name: nil) { appearance in
+                provider(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
+            })
+    }
+
+    private static func dynamicColor(light: UInt32, dark: UInt32) -> Color {
+        dynamic { isDark in
+            let hex = isDark ? dark : light
+            return NSColor(
+                srgbRed: CGFloat((hex >> 16) & 0xFF) / 255,
+                green: CGFloat((hex >> 8) & 0xFF) / 255,
+                blue: CGFloat(hex & 0xFF) / 255,
+                alpha: 1
+            )
+        }
+    }
+
+    private static func notice(
+        red: CGFloat, green: CGFloat, blue: CGFloat, lightAlpha: CGFloat, darkWhite: CGFloat
+    ) -> Color {
+        dynamic { isDark in
+            isDark
+                ? NSColor(white: 1, alpha: darkWhite)
+                : NSColor(srgbRed: red, green: green, blue: blue, alpha: lightAlpha)
+        }
+    }
+
+    // MARK: Surface layers (product-spec §4.0)
+    //
+    // Hierarchy is expressed by lightness, with solid colors only (no
+    // materials): the list is the base, the sidebar and bars sit on a
+    // slightly tinted layer, and cards/tiles are a soft raised fill instead
+    // of an outlined wireframe. Dark mode keeps the existing pairing — list
+    // on #1E1E1E, panes on the system window color.
+
+    /// Task list / main content: white light, #1E1E1E dark.
+    static let surfaceBase = dynamic { isDark in
+        isDark ? .controlBackgroundColor : .white
+    }
+    /// Sidebars, status bar, bottom action bars: #F5F5F7 light, system
+    /// window color dark.
+    static let surfaceSidebar = dynamic { isDark in
+        isDark ? .windowBackgroundColor : NSColor(srgbRed: 0.961, green: 0.961, blue: 0.969, alpha: 1)
+    }
+    /// Cards and stat tiles placed on a white (light) or window-colored
+    /// (dark) pane: #F4F4F6 light, white 5% dark.
+    static let surfaceRaised = dynamic { isDark in
+        isDark ? NSColor(white: 1, alpha: 0.05) : NSColor(srgbRed: 0.957, green: 0.957, blue: 0.965, alpha: 1)
+    }
+
+    // MARK: Category colors (product-spec §4.0)
+
+    /// One fixed color per download category, used for file-type badges and
+    /// the sidebar category rows. Never used to express task state.
+    static func categoryColor(for category: DownloadCategory) -> Color {
+        switch category {
+        case .video: categoryVideo
+        case .audio: categoryAudio
+        case .image: categoryImage
+        case .document: categoryDocument
+        case .archive: categoryArchive
+        case .application: categoryApplication
+        case .other: categoryOther
+        }
+    }
+
+    private static let categoryVideo = dynamicColor(light: 0x5B6CF0, dark: 0x8E99F0)
+    private static let categoryAudio = dynamicColor(light: 0xD9487D, dark: 0xEE8AAE)
+    private static let categoryImage = dynamicColor(light: 0x1F9E8F, dark: 0x5CCFC0)
+    private static let categoryDocument = dynamicColor(light: 0x2F86D6, dark: 0x74B5F0)
+    private static let categoryArchive = dynamicColor(light: 0xC27A12, dark: 0xE6B15A)
+    private static let categoryApplication = dynamicColor(light: 0x8757E0, dark: 0xB394F2)
+    private static let categoryOther = dynamicColor(light: 0x7A7F8C, dark: 0xA3A8B5)
+
+    /// Settings sidebar icon for the 智能命名 page. The seven category colors
+    /// already cover the other pages, so this coral stays distinct from them
+    /// and from the status colors.
+    static let settingsSmartNamingIcon = dynamicColor(light: 0xEF7A5C, dark: 0xF4A48C)
+
+    // MARK: Typography (product-spec §4.0)
+
+    /// Four steps only; numbers use `.monospacedDigit()` at the call site.
+    enum Typography {
+        /// Window / pane title: 15 semibold.
+        static let title = Font.system(size: 15, weight: .semibold)
+        /// Section title: 13 semibold.
+        static let sectionTitle = Font.system(size: 13, weight: .semibold)
+        /// Body: 13 regular.
+        static let body = Font.system(size: 13)
+        /// Secondary / caption: 11 regular.
+        static let caption = Font.system(size: 11)
+        /// Small uppercase-style group header in sidebars: 11 medium.
+        static let groupHeader = Font.system(size: 11, weight: .medium)
+        /// Large stat-tile value: 17 semibold rounded.
+        static let statValue = Font.system(size: 17, weight: .semibold, design: .rounded)
+    }
+
+    // MARK: Motion (product-spec §4.0)
+
+    enum Motion {
+        /// Hover, selection, and disclosure transitions. Never applied to
+        /// progress bars or task-table rows.
+        static let quick = Animation.easeOut(duration: 0.15)
+    }
+
+    /// Spacing scale: 4 / 8 / 12 / 16 / 24.
+    enum Spacing {
+        static let xs: CGFloat = 4
+        static let sm: CGFloat = 8
+        static let md: CGFloat = 12
+        static let lg: CGFloat = 16
+        static let xl: CGFloat = 24
+    }
+
+    /// Controls 6, cards 10, popover-style panels 12.
     static let cornerRadius: CGFloat = 6
-    static let cardRadius: CGFloat = 8
+    static let cardRadius: CGFloat = 10
+    static let panelRadius: CGFloat = 12
 
     /// Hairline separators are the primary section boundary instead of
     /// filled card backgrounds.
@@ -372,6 +548,8 @@ enum AppTheme {
     }
 
     /// Status color mapping shared by the table cells and the detail panel.
+    /// Bright values: use for status icons, fills, and bars. Status TEXT
+    /// goes through `statusTextColor(for:)`.
     static func statusColor(for status: AppTaskStatus) -> Color {
         switch status {
         case .completed: success
@@ -381,6 +559,22 @@ enum AppTheme {
         case .cancelled: .secondary
         case .probing: .secondary
         default: accent
+        }
+    }
+
+    /// Status text mapping. Completed text is deliberately low-emphasis
+    /// (product-spec §4: the table shows completion as quiet text) — the
+    /// green check icon already carries the state, and a column of green
+    /// words turned every finished list into a wall of green.
+    static func statusTextColor(for status: AppTaskStatus) -> Color {
+        switch status {
+        case .completed: .secondary
+        case .failed, .storageError, .filenameConflict, .needsRestart, .takeoverConflict: dangerText
+        case .takeoverPending: accentText
+        case .paused: warningText
+        case .cancelled: .secondary
+        case .probing: .secondary
+        default: accentText
         }
     }
 
@@ -395,4 +589,22 @@ enum AppTheme {
         Color(red: 0.44, green: 0.70, blue: 0.34),  // leaf
         Color(red: 0.91, green: 0.64, blue: 0.24),  // amber
     ]
+}
+
+/// Applies `AppTheme.Motion.quick` to changes of `value`, or no animation
+/// when the system's Reduce Motion setting is on.
+struct QuickAnimation<Value: Equatable>: ViewModifier {
+    let value: Value
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func body(content: Content) -> some View {
+        content.animation(reduceMotion ? nil : AppTheme.Motion.quick, value: value)
+    }
+}
+
+extension View {
+    /// Quick hover/selection/disclosure transition that honors Reduce Motion.
+    func quickAnimation<Value: Equatable>(value: Value) -> some View {
+        modifier(QuickAnimation(value: value))
+    }
 }

@@ -2,7 +2,12 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { DEFAULT_SETTINGS } from "../../../BrowserExtension/chrome/src/shared/constants.js";
-import { shouldTakeover, isBodyCarryingMethod } from "../../../BrowserExtension/chrome/src/background/rules.js";
+import {
+  isBodyCarryingMethod,
+  normalizeModifierURL,
+  shouldTakeover,
+  TakeoverModifierLedger,
+} from "../../../BrowserExtension/chrome/src/background/rules.js";
 
 test("only body-carrying methods are treated as non-replayable (HEAD probe must not block takeover)", () => {
   assert.equal(isBodyCarryingMethod("POST"), true);
@@ -16,6 +21,42 @@ test("only body-carrying methods are treated as non-replayable (HEAD probe must 
   assert.equal(isBodyCarryingMethod("GET"), false);
   assert.equal(isBodyCarryingMethod(""), false);
   assert.equal(isBodyCarryingMethod(undefined), false);
+});
+
+test("modifier URLs keep their query but drop fragments and non-HTTP schemes", () => {
+  assert.equal(
+    normalizeModifierURL("https://example.com/file.zip?token=one#part"),
+    "https://example.com/file.zip?token=one",
+  );
+  assert.equal(normalizeModifierURL("blob:https://example.com/id"), null);
+});
+
+test("Option skip is scoped to the clicked tab and survives download metadata changes", () => {
+  let now = 1_000;
+  const ledger = new TakeoverModifierLedger(() => now);
+  assert.equal(ledger.recordSkip(7, "https://example.com/file.zip#download"), true);
+  assert.equal(ledger.shouldSkip({ id: 42, tabId: 8, url: "https://example.com/file.zip" }), false);
+  const item = { id: 42, tabId: 7, url: "https://example.com/file.zip" };
+  assert.equal(ledger.shouldSkip(item), true);
+  assert.equal(ledger.shouldSkip(item), true);
+  assert.equal(ledger.shouldSkip({ ...item, finalUrl: "https://cdn.example.com/file.zip" }), true);
+  assert.equal(ledger.recordSkip(7, "https://example.com/background.zip"), true);
+  assert.equal(ledger.shouldSkip({ id: 44, tabId: -1, url: "https://example.com/background.zip" }), true);
+  now += 15_001;
+  assert.equal(ledger.recordSkip(7, "https://example.com/expired.zip"), true);
+  now += 15_001;
+  assert.equal(ledger.shouldSkip({ id: 43, tabId: 7, url: "https://example.com/expired.zip" }), false);
+});
+
+test("a Chrome download without a tab ID uses referrer evidence and ignores older downloads", () => {
+  const now = Date.parse("2026-01-01T00:00:01Z");
+  const ledger = new TakeoverModifierLedger(() => now);
+  const url = "https://files.example.com/report.zip";
+  ledger.recordSkip(4, url, "https://example.com/reports");
+  const item = { id: 4, url, referrer: "https://example.com/" };
+  assert.equal(ledger.shouldSkip({ ...item, referrer: "https://unrelated.example/" }), false);
+  assert.equal(ledger.shouldSkip({ ...item, startTime: new Date(now - 1000).toISOString() }), false);
+  assert.equal(ledger.shouldSkip({ ...item, startTime: new Date(now).toISOString() }), true);
 });
 
 test("known matching file above threshold is taken over", () => {

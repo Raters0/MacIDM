@@ -37,58 +37,62 @@ struct CookiePasteSheet: View {
     var body: some View {
         VStack(spacing: 0) {
             ScrollView {
-                VStack(alignment: .leading, spacing: 12) {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
                     Text("粘贴站点 Cookie")
-                        .font(.title2.bold())
+                        .font(AppTheme.Typography.title)
 
-                    TextField("站点主机名（如 example.com）", text: $domain)
-                        .textFieldStyle(.roundedBorder)
-                    Text("与浏览器地址栏中的主机一致；www.example.com 与 example.com 是两个不同的站点。")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                    FlatSectionCard("站点主机名") {
+                        TextField("站点主机名（如 example.com）", text: $domain)
+                            .textFieldStyle(AppFieldStyle())
+                        // Verbatim: a LocalizedStringKey parses Markdown and would turn
+                        // the example domain into a blue link.
+                        Text(verbatim: String(localized: "照抄浏览器地址栏里 https:// 后面、第一个 / 之前的部分，例如 www.bilibili.com。"))
+                            .font(AppTheme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
 
-                    if let stored = storedSessionForDomain {
-                        Text(
-                            "该站点已保存过 Cookie（更新于 \(stored.updatedAt.formatted(date: .omitted, time: .shortened))）；粘贴新值并保存即会覆盖。"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
+                        if let stored = storedSessionForDomain {
+                            let updatedTime = stored.updatedAt.formatted(date: .omitted, time: .shortened)
+                            Text("该站点已保存过 Cookie（更新于 \(updatedTime)）；粘贴新值并保存即会覆盖。")
+                                .font(AppTheme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
 
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text("Cookie 值")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                    FlatSectionCard("Cookie 值") {
+                        // Recessed base-layer fill so the editor stays
+                        // visible inside the raised card; the editor's own
+                        // background is hidden so the fill shows through.
                         TextEditor(text: $cookieText)
                             .font(.system(.body, design: .monospaced))
+                            .scrollContentBackground(.hidden)
+                            .padding(AppTheme.Spacing.xs)
                             .frame(minHeight: 130, maxHeight: 200)
-                            .overlay(
-                                RoundedRectangle(cornerRadius: 6)
-                                    .strokeBorder(Color.secondary.opacity(0.3))
+                            .background(
+                                AppTheme.surfaceBase,
+                                in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
                             )
-                    }
+                            .accessibilityLabel(Text("Cookie 值"))
 
-                    guideDisclosure
+                        guideDisclosure
 
-                    if isDetailedGuideExpanded {
-                        detailedGuide
+                        if isDetailedGuideExpanded {
+                            detailedGuide
+                        }
                     }
 
                     if let errorMessage {
                         Text(errorMessage)
-                            .font(.callout)
-                            .foregroundStyle(AppTheme.danger)
+                            .font(AppTheme.Typography.body)
+                            .foregroundStyle(AppTheme.dangerText)
                     }
                 }
-                .padding(20)
+                .padding(AppTheme.Spacing.xl - 4)
             }
             .background(LightScrollerConfigurator())
 
-            Divider()
-
-            HStack {
+            HStack(spacing: AppTheme.Spacing.sm) {
                 Spacer()
                 Button("取消") {
                     model.requestDismissCookiePasteSheet()
@@ -100,10 +104,20 @@ struct CookiePasteSheet: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(domain.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            .padding(20)
+            .padding(.horizontal, AppTheme.Spacing.xl - 4)
+            .padding(.vertical, AppTheme.Spacing.md)
+            // Pinned bottom action strip: sidebar layer with a hairline top
+            // edge, like the new-download footer.
+            .background(AppTheme.surfaceSidebar)
+            .overlay(alignment: .top) {
+                Rectangle()
+                    .fill(AppTheme.hairline)
+                    .frame(height: 1)
+            }
         }
         .buttonStyle(FlatHoverButtonStyle())
         .frame(width: 520, height: 480)
+        .appWindowSurface()
         .onAppear { echoStoredCookieIfUntouched() }
         .onChange(of: domain) { _ in echoStoredCookieIfUntouched() }
     }
@@ -112,17 +126,16 @@ struct CookiePasteSheet: View {
     /// the brief path for the click-by-click walkthrough and the scope rules.
     private var guideDisclosure: some View {
         Button {
-            withAnimation(.easeInOut(duration: 0.18)) {
-                isDetailedGuideExpanded.toggle()
-            }
+            isDetailedGuideExpanded.toggle()
         } label: {
             HStack(spacing: 5) {
                 Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 9, weight: .semibold))
                     .foregroundStyle(.secondary)
                     .rotationEffect(.degrees(isDetailedGuideExpanded ? 90 : 0))
-                Text("如何获取：登录 → F12 → Network → ⌘R 刷新 → 点列表第一行 → 复制 Cookie 值")
-                    .font(.caption)
+                    .quickAnimation(value: isDetailedGuideExpanded)
+                Text("如何获取：登录后按 ⌥⌘I → 网络 → ⌘R 刷新 → 点第一行 → 复制 Cookie")
+                    .font(AppTheme.Typography.caption)
                     .foregroundStyle(.secondary)
                 Spacer(minLength: 0)
             }
@@ -132,69 +145,54 @@ struct CookiePasteSheet: View {
         .pointerCursorOnHover()
     }
 
-    /// Click-by-click walkthrough behind the disclosure: names every click,
-    /// points at the request most likely to carry a Cookie (the page's own
-    /// document request), gives a concrete fallback ladder instead of "try
-    /// another request", and closes with the scope rules that used to sit
-    /// permanently above the form.
+    /// Click-by-click walkthrough behind the disclosure: four short steps in
+    /// Chrome's own words (Chinese UI name first, English in brackets), a
+    /// fallback for when the first request has no Cookie, and one line on
+    /// where the value is used and kept.
     private var detailedGuide: some View {
         VStack(alignment: .leading, spacing: 8) {
             guideStep(
-                String(localized: "第 1 步 · 先登录，再刷新"),
+                String(localized: "1. 打开开发者工具"),
+                String(localized: "在 Chrome 里登录这个网站，按 ⌥⌘I（或右键页面选「检查」），切到「网络（Network）」。")
+            )
+            guideStep(
+                String(localized: "2. 刷新页面"),
+                String(localized: "按 ⌘R 刷新。一定要登录后再刷新，否则请求里没有登录信息。")
+            )
+            guideStep(
+                String(localized: "3. 复制 Cookie"),
                 String(
                     localized:
-                        "在浏览器中正常登录该站点，按 F12（或右键页面选“检查”）打开开发者工具并切到 Network（网络）面板，然后按 ⌘R 刷新一次页面。必须登录之后再刷新，否则发出的请求里没有登录 Cookie。"
+                        "点列表第一行（就是这个网页本身），在「标头（Headers）」里往下找到「Cookie」，复制冒号后面的整段内容，粘贴到上方。"
                 )
             )
             guideStep(
-                String(localized: "第 2 步 · 点击“页面主请求”"),
+                String(localized: "找不到 Cookie？"),
                 String(
                     localized:
-                        "刷新后请求列表的第一行通常就是当前页面本身：Name（名称）与地址栏网址一致，Type（类型）列显示 document。它带 Cookie 的概率最高。列表太杂时，点类型栏里的 Doc（文档）按钮只看文档类请求，选最上面一行。"
+                        "在筛选栏点「Fetch/XHR」，换一条名字里带 api、user 的请求再找。还是没有的话，改用 Chrome 插件发起下载更省事。"
                 )
             )
-            guideStep(
-                String(localized: "第 3 步 · 复制 Cookie 值"),
-                String(
-                    localized:
-                        "点开该请求，在右侧 Headers（标头）面板向下滚动到 Request Headers（请求标头）小节，找到 Cookie 一行，复制冒号后面的全部内容。开头的 “Cookie:” 三个字母不用管，保存时会自动去掉。同一站点不同请求带的 Cookie 可能略有差异（个别字段随请求变化），任选一份都可以，关键是包含登录字段（例如 B 站的 SESSDATA）。"
-                )
-            )
-            guideStep(
-                String(localized: "第 4 步 · 第一行没有 Cookie 怎么办"),
-                String(
-                    localized:
-                        "js、css、图片、字体等静态文件请求基本都不带 Cookie，不必逐个去点。把类型栏换成 Fetch/XHR，点击一个名称像接口的请求（常含 api、user、login、info 等字样，且域名与本站相同），在它的 Request Headers 里找 Cookie。"
-                )
-            )
-            guideStep(
-                String(localized: "第 5 步 · 还是找不到"),
-                String(
-                    localized:
-                        "多半是刷新发生在登录之前：重新登录后再刷新一次。若依旧没有，该站点可能不需要 Cookie 或登录状态在别的域名下，改用 Chrome 插件提交下载即可自动携带登录状态，无需手动粘贴。")
-            )
-            guideStep(
-                String(localized: "作用范围"),
-                String(
-                    localized:
-                        "Cookie 按站点隔离，仅用于该主机的 https 下载（不用于 http 或兄弟子域；由于未实现 Path 属性解析，在同一主机的不同路径下均会复用）。保存后对该站点的解析与下载自动生效。"
-                )
-            )
+            Text("保存后只用于这个域名的 https 解析和下载，存放在钥匙串中。")
+                .font(AppTheme.Typography.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .padding(12)
+        .padding(AppTheme.Spacing.md)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                .stroke(AppTheme.hairline, lineWidth: 1)
+        // Recessed inside the raised card, instead of a hairline outline.
+        .background(
+            AppTheme.surfaceBase,
+            in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
         )
     }
 
     private func guideStep(_ title: String, _ detail: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(title)
-                .font(.caption.weight(.semibold))
+                .font(AppTheme.Typography.caption.weight(.semibold))
             Text(detail)
-                .font(.caption)
+                .font(AppTheme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }

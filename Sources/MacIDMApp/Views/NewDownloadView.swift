@@ -7,7 +7,6 @@ struct NewDownloadView: View {
     @Environment(\.dismiss) private var dismiss
 
     private let initialDraft: DownloadDraft?
-    @State private var isHandBackHovering = false
     /// Set when the view is hosted in a standalone window instead of a sheet:
     /// SwiftUI's `dismiss` environment only closes sheets, so the window
     /// manager injects its own close action.
@@ -18,6 +17,13 @@ struct NewDownloadView: View {
     /// resolved, disclosure toggled, messages shown), so the hosting window
     /// can re-fit itself up to its ceiling instead of scrolling.
     var onLayoutChange: (() -> Void)? = nil
+    /// Reports the form's natural height (scroll content plus footer) so the
+    /// window can fit it exactly. Measuring the hosting view from outside
+    /// over-estimated the scroll view and left a large blank band above the
+    /// footer.
+    var onContentHeightChange: ((CGFloat) -> Void)? = nil
+    @State private var formContentHeight: CGFloat = 0
+    @State private var footerHeight: CGFloat = 0
     @State private var urlText: String
     @State private var destinationDirectory: String
     @State private var filename: String
@@ -27,6 +33,7 @@ struct NewDownloadView: View {
     @State private var startImmediately = true
     @State private var sourceKind: DownloadSourceKind
     @State private var requestContext: DownloadRequestContext?
+    @State private var selectedSiteCredentialID: UUID?
     @State private var pageTitle: String?
     @State private var mimeType: String?
     @State private var backend: DownloadBackend
@@ -62,9 +69,22 @@ struct NewDownloadView: View {
     // a probe is running lets the old URL's results overwrite the new state.
     @State private var inspectGeneration = 0
     @State private var contextLossWarning: String?
-    /// Advanced options (site session) beneath the URL field.
+    /// Site-login disclosure (Cookie paste, site account) beneath the URL field.
+    @State private var isSiteLoginExpanded = false
+    /// "高级选项" disclosure in the options card (parallel requests, queue
+    /// priority, expected SHA-256). Collapsed by default; expanded on appear
+    /// when any of them already holds a non-default value. Not persisted.
     @State private var isAdvancedOptionsExpanded = false
+    /// False while a single address is shown in its read-only one-line form
+    /// (ResolvedAddressRow); true while the editable field is shown. Drafts
+    /// open read-only; a manual entry collapses after its resources resolve.
+    @State private var isAddressEditing: Bool
+    @FocusState private var isAddressFieldFocused: Bool
     @State private var isCookiePastePresented = false
+    /// Local "remember quality" switch for this dialog: initialized from the
+    /// stored preference; while on, each pick updates the preference, while
+    /// off a pick applies to this download only (the stored preference stays).
+    @State private var rememberQuality = false
 
     /// The host of the URL currently typed, used to prefill the cookie
     /// paste sheet and to show whether a stored session covers the site.
@@ -78,6 +98,23 @@ struct NewDownloadView: View {
 
     private var currentHost: String? {
         currentURL?.host
+    }
+
+    private var matchingSiteCredentials: [SiteCredential] {
+        guard let currentURL else { return [] }
+        return model.siteCredentialStore.credentials.filter { $0.matches(currentURL) }
+    }
+
+    /// 「站点账号」 choices: no account first, then every matching credential.
+    private var siteCredentialOptions: [UUID?] {
+        [nil] + matchingSiteCredentials.map { Optional($0.id) }
+    }
+
+    private func siteCredentialTitle(_ id: UUID?) -> String {
+        guard let id, let credential = matchingSiteCredentials.first(where: { $0.id == id }) else {
+            return String(localized: "不使用账号")
+        }
+        return "\(credential.username) · \(credential.directoryPath)"
     }
 
     init(draft: DownloadDraft? = nil) {
@@ -121,6 +158,7 @@ struct NewDownloadView: View {
             proposedName = (pathExtension.isEmpty ? nil : pathName) ?? "download"
         }
         _urlText = State(initialValue: draftURL?.absoluteString ?? "")
+        _isAddressEditing = State(initialValue: draftURL == nil)
         _destinationDirectory = State(initialValue: defaultDirectory)
         _filename = State(initialValue: InputValidator.safeFilename(proposedName))
         _maximumParallelRequests = State(initialValue: 8)
@@ -148,6 +186,29 @@ struct NewDownloadView: View {
 
     // MARK: - Body
 
+    /// Reads a view's laid-out height and forwards the combined form height.
+    private func heightReader(_ store: @escaping (CGFloat) -> Void) -> some View {
+        GeometryReader { geometry in
+            Color.clear
+                .onAppear {
+                    store(geometry.size.height)
+                    reportContentHeight()
+                }
+                .onChange(of: geometry.size.height) { height in
+                    store(height)
+                    reportContentHeight()
+                }
+        }
+    }
+
+    private func reportContentHeight() {
+        // One runloop tick later so both stored heights are current.
+        DispatchQueue.main.async {
+            guard formContentHeight > 0, footerHeight > 0 else { return }
+            onContentHeightChange?(formContentHeight + footerHeight)
+        }
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // ScrollView keeps the form's ideal height from fighting the
@@ -156,19 +217,23 @@ struct NewDownloadView: View {
             // form outgrew the window and crashed AppKit's constraint
             // solver. Scrolling makes the content height unbounded-safe.
             ScrollView {
-                // Wireframe layout: each concern lives in its own
-                // hairline-outlined section card (FlatSectionCard), the
-                // same flat line language as the task detail and settings
-                // surfaces.
+                // Layered-card layout (product-spec §4.0): a hero card for
+                // the resolved resource, then one raised section card
+                // (FlatSectionCard) per concern.
                 VStack(alignment: .leading, spacing: 20) {
+                    if let option = selectedMediaOption {
+                        resourceHeroCard(for: option)
+                    }
                     addressSection
                     resourceSection
                     optionsSection
                 }
                 .padding(24)
+                .background(heightReader { formContentHeight = $0 })
             }
             .background(LightScrollerConfigurator())
             footer
+                .background(heightReader { footerHeight = $0 })
         }
         .frame(minWidth: 620, maxWidth: .infinity)
         // One button language for the whole confirmation surface: flat
@@ -176,13 +241,33 @@ struct NewDownloadView: View {
         // explicitly styled primary actions below.
         .buttonStyle(FlatHoverButtonStyle())
         .onChange(of: resolvedOptions) { _ in onLayoutChange?() }
+        .onChange(of: isSiteLoginExpanded) { _ in onLayoutChange?() }
         .onChange(of: isAdvancedOptionsExpanded) { _ in onLayoutChange?() }
+        .onChange(of: isAddressEditing) { _ in onLayoutChange?() }
         .onChange(of: validationMessage) { _ in onLayoutChange?() }
         .onChange(of: semanticStatus) { _ in onLayoutChange?() }
         .onAppear {
+            if let currentURL {
+                selectedSiteCredentialID = model.siteCredentialStore.bestMatch(for: currentURL)?.id
+            }
             destinationDirectory = model.settings.downloadDirectory
             maximumParallelRequests = model.settings.maximumParallelRequests
             startImmediately = model.settings.autoStartDownloads
+            rememberQuality = model.settings.preferredVideoHeight != nil
+            // Never hide a non-default advanced value behind a collapsed
+            // disclosure on open (the summary also covers later edits).
+            if !advancedOptionsSummary.isEmpty {
+                isAdvancedOptionsExpanded = true
+            }
+            if resolvedOptions.count > 1,
+                let preferredID = QualityPreference.preferredOptionID(
+                    in: resolvedOptions,
+                    preferredHeight: model.settings.preferredVideoHeight
+                )
+            {
+                selectedOptionID = preferredID
+                updateSelectionDetails()
+            }
             // Browser-resolved drafts were already adopted in init (their
             // metadata rides along from the extension); only bare manual
             // URLs still need a resource inspection here.
@@ -203,91 +288,122 @@ struct NewDownloadView: View {
     private var addressSection: some View {
         FlatSectionCard("地址") {
             VStack(alignment: .leading, spacing: 8) {
-                TextField("地址", text: $urlText, prompt: Text("网页或媒体 URL；可一次粘贴多行链接批量创建"), axis: .vertical)
-                    .lineLimit(1...5)
-                    .textFieldStyle(ClearInputFieldStyle())
-                    .onSubmit {
-                        inspectResources()
-                    }
-                    .onChange(of: urlText) { newValue in
-                        inspectGeneration += 1
-                        isInspectingResources = false
-                        isProbingPairSize = false
-                        resolvedOptions = []
-                        selectedOptionID = nil
-                        resourceMessage = nil
-                        validationMessage = nil
-                        // Warn the user that editing a URL handed over from
-                        // the browser extension discards the login context
-                        // and page title that came with it — without this,
-                        // a one-character tweak silently drops the cookies/
-                        // Referer and the download later 403s with no clue.
-                        if requestContext != nil || pageTitle != nil {
-                            contextLossWarning = String(
-                                localized:
-                                    "修改地址会丢失浏览器带来的登录状态与页面标题，可能导致需要登录的资源下载失败。如需修改，建议在 Chrome 中重新提交。"
-                            )
-                        } else {
-                            contextLossWarning = nil
+                // A single address outside editing reads as one line (host +
+                // path, query dropped from the display only); multi-line
+                // batch input and manual typing keep the editable field.
+                if showsResolvedAddressRow {
+                    ResolvedAddressRow(
+                        address: urlText.trimmingCharacters(in: .whitespacesAndNewlines),
+                        isEditDisabled: isSubmitting,
+                        onEdit: beginEditingAddress,
+                        onLayoutChange: onLayoutChange
+                    )
+                } else {
+                    TextField("地址", text: $urlText, prompt: Text("网页或媒体 URL；可一次粘贴多行链接批量创建"), axis: .vertical)
+                        .lineLimit(1...5)
+                        .textFieldStyle(ClearInputFieldStyle())
+                        .focused($isAddressFieldFocused)
+                        .onSubmit {
+                            inspectResources()
                         }
-                        sourceKind = .http
-                        requestContext = nil
-                        pageTitle = nil
-                        mimeType = nil
-                        backend = .native
-                        pairAudioURL = nil
-                        pairCID = nil
-                        semanticDecision = nil
-                        // 候选标题随草稿作废：状态行改显「未执行」并注明
-                        // 原因，既不静默也不残留过期结论（§8.1 五态提示）。
-                        semanticStatus = .notInvoked(
-                            reason: String(localized: "地址已修改，原候选标题已失效")
-                        )
-                        if !filenameWasEdited {
-                            filename = "download"
-                        }
-                        updateFilenameIfAppropriate(from: newValue)
-                    }
+                }
 
-                // Advanced options: manual site-session entry for URLs that
-                // need login but were not submitted through the extension.
-                // Stored sessions are picked up automatically at start().
+                // Site login: manual site-session entry for URLs that need
+                // login but were not submitted through the extension. Stored
+                // sessions are picked up automatically at start().
                 // A custom disclosure instead of DisclosureGroup: on macOS the
                 // group's label text is not clickable (only the chevron is),
                 // and its indented content never aligns with the label text.
-                Button {
-                    withAnimation(.easeInOut(duration: 0.18)) {
-                        isAdvancedOptionsExpanded.toggle()
+                disclosureButton(title: "站点登录", isExpanded: $isSiteLoginExpanded)
+                    .sheet(isPresented: $isCookiePastePresented) {
+                        CookiePasteSheet(domain: currentHost ?? "")
+                            .environmentObject(model)
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image(systemName: "chevron.right")
-                            .font(.caption2.weight(.semibold))
-                            .foregroundStyle(.secondary)
-                            .rotationEffect(.degrees(isAdvancedOptionsExpanded ? 90 : 0))
-                        Text("高级选项")
-                            .font(.callout)
-                        Spacer(minLength: 0)
-                    }
-                    .contentShape(Rectangle())
+                if isSiteLoginExpanded {
+                    siteLoginCard
                 }
-                .buttonStyle(.plain)
-                .pointerCursorOnHover()
-                .sheet(isPresented: $isCookiePastePresented) {
-                    CookiePasteSheet(domain: currentHost ?? "")
-                        .environmentObject(model)
-                }
-                if isAdvancedOptionsExpanded {
-                    advancedOptionsCard
-                }
+            }
+            // Attached to the section (not the field) so it still fires while
+            // the read-only address row replaces the field.
+            .onChange(of: urlText) { newValue in
+                handleAddressChange(newValue)
             }
         }
     }
 
-    /// Expanded advanced-options content in a self-contained card. The card
+    /// Read-only one-line address: only for a single host-bearing address
+    /// while the user is not editing it.
+    private var showsResolvedAddressRow: Bool {
+        !isAddressEditing && currentURL != nil && pastedBatchAddresses == nil
+    }
+
+    private func beginEditingAddress() {
+        isAddressEditing = true
+        Task { @MainActor in
+            isAddressFieldFocused = true
+        }
+    }
+
+    private func handleAddressChange(_ newValue: String) {
+        inspectGeneration += 1
+        isInspectingResources = false
+        isProbingPairSize = false
+        resolvedOptions = []
+        selectedOptionID = nil
+        resourceMessage = nil
+        validationMessage = nil
+        // Warn the user that editing a URL handed over from
+        // the browser extension discards the login context
+        // and page title that came with it — without this,
+        // a one-character tweak silently drops the cookies/
+        // Referer and the download later 403s with no clue.
+        if requestContext != nil || pageTitle != nil {
+            contextLossWarning = String(
+                localized:
+                    "修改地址会丢失浏览器带来的登录状态与页面标题，可能导致需要登录的资源下载失败。如需修改，建议在 Chrome 中重新提交。"
+            )
+        } else {
+            contextLossWarning = nil
+        }
+        sourceKind = .http
+        requestContext = nil
+        selectedSiteCredentialID = URL(string: newValue.trimmingCharacters(in: .whitespacesAndNewlines))
+            .flatMap { model.siteCredentialStore.bestMatch(for: $0)?.id }
+        pageTitle = nil
+        mimeType = nil
+        backend = .native
+        pairAudioURL = nil
+        pairCID = nil
+        semanticDecision = nil
+        // 候选标题随草稿作废：状态行改显「未执行」并注明
+        // 原因，既不静默也不残留过期结论（§8.1 五态提示）。
+        semanticStatus = .notInvoked(
+            reason: String(localized: "地址已修改，原候选标题已失效")
+        )
+        if !filenameWasEdited {
+            filename = "download"
+        }
+        updateFilenameIfAppropriate(from: newValue)
+    }
+
+    /// Flat disclosure header shared by the site-login and advanced-options
+    /// sections: the whole row is clickable, the chevron rotates, and an
+    /// optional summary stays visible while collapsed.
+    private func disclosureButton(
+        title: LocalizedStringKey, isExpanded: Binding<Bool>, summary: String? = nil
+    ) -> some View {
+        NewDownloadDisclosureHeader(title: title, isExpanded: isExpanded, summary: summary)
+    }
+
+    /// Expanded site-login content in a self-contained inset block. It
     /// sits flush with the label's leading edge (no disclosure indent) so
     /// the block reads as fully left-aligned with the rest of the form.
-    private var advancedOptionsCard: some View {
+    /// Two independent ways to sign in, each followed by one plain-language
+    /// line on when to use it: a pasted Cookie (sites with a login page) and
+    /// a saved account (sites that pop up a username/password dialog, i.e.
+    /// HTTP Basic). The account picker only appears when an account matches
+    /// this address; otherwise a single choice would be a dead control.
+    private var siteLoginCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
                 Button("粘贴站点 Cookie…") {
@@ -306,16 +422,44 @@ struct NewDownloadView: View {
                             ? Color.secondary : AppTheme.warning)
                 }
             }
-            Text("需要登录的站点：优先用 Chrome 插件提交（自动携带会话）；也可以在此粘贴 Cookie，保存后对该站点的下载自动生效。")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
+            siteLoginCaption("网站要登录才能下载时使用。从 Chrome 插件发起的下载会自动带上登录状态，一般不用手动粘贴。")
+            Divider()
+                .padding(.vertical, 2)
+            HStack(spacing: 10) {
+                Text("站点账号")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                if matchingSiteCredentials.isEmpty {
+                    Text("这个网址没有匹配的账号")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                } else {
+                    AppMenuPicker(
+                        selection: $selectedSiteCredentialID,
+                        options: siteCredentialOptions,
+                        accessibilityLabel: "站点账号",
+                        title: siteCredentialTitle
+                    )
+                    .disabled(isInspectingResources || isSubmitting)
+                }
+            }
+            .frame(minHeight: AppField.height)
+            .onChange(of: selectedSiteCredentialID) { _ in
+                if initialDraft == nil, !resolvedOptions.isEmpty, !isInspectingResources {
+                    inspectResources()
+                }
+            }
+            siteLoginCaption(
+                "只用于打开时会弹出用户名和密码框的网站（如 NAS、公司文件服务器），会按网址自动选好。账号在「设置 → 浏览器与站点」中添加。"
+            )
         }
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(
-            RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                .stroke(AppTheme.hairline, lineWidth: 1)
+        // Inset fill, no stroke: the block sits inside the raised address
+        // card, where a second raised layer would vanish (product-spec §4.0).
+        .background(
+            AppTheme.surfaceBase,
+            in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
         )
     }
 
@@ -356,20 +500,7 @@ struct NewDownloadView: View {
                 }
 
                 if resolvedOptions.count > 1 {
-                    // The section title already reads "Resources"; the
-                    // picker stays label-hidden beneath it.
-                    Picker("资源", selection: selectedOptionBinding) {
-                        ForEach(resolvedOptions) { option in
-                            Text("\(option.label) · \(option.filename)")
-                                .tag(Optional(option.id))
-                        }
-                    }
-                    .labelsHidden()
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .pointerCursorOnHover()
-                    .onChange(of: selectedOptionID) { _ in
-                        updateSelectionDetails()
-                    }
+                    qualityPicker
                 }
 
                 if let option = selectedMediaOption {
@@ -379,20 +510,115 @@ struct NewDownloadView: View {
         }
     }
 
-    /// The resource at a glance: category icon, format tile, size and the
-    /// metadata slots that belong to the category. Audio/video show duration
-    /// and codec; applications show a platform note; everything else keeps
-    /// the second line for its category name. Missing values are omitted
-    /// instead of rendering "unknown" placeholders. Deliberately borderless:
-    /// the section card already draws the outer frame, and a second stroke
-    /// read as a "box in a box" — the content aligns with the button row.
-    private func mediaCard(for option: DownloadMediaOption) -> some View {
+    /// Quality picker: a native menu whose rows carry the unified label
+    /// (resolution · frame rate · codec · bitrate) plus a second line with
+    /// the slots the label grammar excludes (size, segment count). The
+    /// current pick shows a checkmark; the footer offers "remember quality"
+    /// and, once a preference exists, an explicit forget action.
+    private var qualityPicker: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Menu {
+                ForEach(resolvedOptions) { option in
+                    Button {
+                        selectQualityOption(option)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Image(systemName: "checkmark")
+                                .opacity(option.id == selectedMediaOption?.id ? 1 : 0)
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(option.label)
+                                Text(
+                                    QualityPreference.metadataSlots(for: option)
+                                        .joined(separator: " · ")
+                                )
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+                Divider()
+                Toggle("记住画质选择", isOn: $rememberQuality)
+                    .disabled(selectedMediaOption.flatMap(QualityPreference.effectiveHeight(for:)) == nil)
+                if let remembered = model.settings.preferredVideoHeight {
+                    Button("忘记已记住的画质（\(remembered)p）") {
+                        model.settings.preferredVideoHeight = nil
+                        rememberQuality = false
+                    }
+                }
+            } label: {
+                AppMenuFieldTitle(qualityPickerTitle)
+            }
+            .modifier(AppMenuFieldChrome())
+            .accessibilityLabel(Text("选择画质"))
+            .onChange(of: selectedOptionID) { _ in
+                updateSelectionDetails()
+            }
+            .onChange(of: rememberQuality) { remember in
+                if remember,
+                    let selected = selectedMediaOption,
+                    let height = QualityPreference.effectiveHeight(for: selected)
+                {
+                    model.settings.preferredVideoHeight = height
+                }
+            }
+            if let caption = qualityPreferenceCaption {
+                Text(caption)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var qualityPickerTitle: String {
+        guard let option = selectedMediaOption else { return String(localized: "选择画质") }
+        let detail = QualityPreference.metadataSlots(for: option).first ?? option.filename
+        return "\(option.label) · \(detail)"
+    }
+
+    /// Preference feedback under the picker: confirms the auto-applied pick,
+    /// or marks a manual override as this-download-only.
+    private var qualityPreferenceCaption: String? {
+        guard let remembered = model.settings.preferredVideoHeight,
+            let selected = selectedMediaOption
+        else { return nil }
+        if QualityPreference.effectiveHeight(for: selected) == remembered {
+            return String(localized: "已按记住的画质偏好选择 \(remembered)p。")
+        }
+        return String(localized: "仅此一次：本次下载不改动记住的 \(remembered)p 偏好。")
+    }
+
+    private func selectQualityOption(_ option: DownloadMediaOption) {
+        selectedOptionID = option.id
+        if rememberQuality, let height = QualityPreference.effectiveHeight(for: option) {
+            model.settings.preferredVideoHeight = height
+        }
+    }
+
+    /// Hero card above the address (product-spec §4.0): category badge,
+    /// the file name that will be saved, and size plus source host. Category
+    /// and size come from the same helpers as the details row below, so the
+    /// two never disagree.
+    private func resourceHeroCard(for option: DownloadMediaOption) -> some View {
+        let trimmedName = filename.trimmingCharacters(in: .whitespacesAndNewlines)
+        return NewDownloadResourceHeroCard(
+            category: resourceCategory(for: option),
+            filename: trimmedName.isEmpty ? option.filename : trimmedName,
+            sizeLabel: resourceSizeLabel(for: option),
+            sourceHost: currentHost
+        )
+    }
+
+    /// Current category: the user's override, else the automatic guess.
+    private func resourceCategory(for option: DownloadMediaOption) -> DownloadCategory {
+        categoryOverride ?? DownloadCategory(filename: option.filename, mimeType: mimeType)
+    }
+
+    /// Size shown for the selected resource, with an "approx." prefix for
+    /// estimates and a probing / unknown fallback.
+    private func resourceSizeLabel(for option: DownloadMediaOption) -> String {
         let displaySize = option.estimatedSize ?? draftEstimatedSize
-        let displayDuration = option.duration ?? draftDuration
-        let formatTag = mediaFormatTag(for: option)
-        let category =
-            categoryOverride
-            ?? DownloadCategory(filename: option.filename, mimeType: mimeType)
         // HLS/DASH sizes can only be estimated from bitrate × duration; the
         // YouTube extractor reports filesize_approx. Always add the "approx."
         // prefix so users never mistake the hint for an exact size; a
@@ -402,75 +628,69 @@ struct NewDownloadView: View {
             displaySize != nil && !option.sizeProbed && !draftSizeProbed
             && (option.sourceKind == .hls || option.sourceKind == .dash
                 || option.backend == .youtubeExtractor)
-        let sizeLabel: String
         if let displaySize {
-            sizeLabel =
-                isEstimatedSize
+            return isEstimatedSize
                 ? String(localized: "约 \(DisplayFormatting.byteCount(displaySize))")
                 : DisplayFormatting.byteCount(displaySize)
         } else if isProbingPairSize {
             // A paired-DASH probe is in flight: tell the user a size may
             // appear within seconds without any action on their part.
-            sizeLabel = String(localized: "探测中…")
-        } else {
-            sizeLabel = String(localized: "大小未知")
+            return String(localized: "探测中…")
         }
-        return HStack(alignment: .center, spacing: 14) {
-            VStack(spacing: 4) {
-                Image(systemName: category.systemImage)
-                    .font(.system(size: 28))
-                    .foregroundStyle(.tint)
+        return String(localized: "大小未知")
+    }
+
+    /// Details of the selected resource beneath the picker: format tag,
+    /// variant label and the metadata slots that belong to the category.
+    /// Audio/video show duration and codec; applications show a platform
+    /// note; everything else keeps the category name. Missing values are
+    /// omitted instead of rendering "unknown" placeholders. The icon and size
+    /// live in the hero card at the top, so they are not repeated here.
+    private func mediaCard(for option: DownloadMediaOption) -> some View {
+        let displayDuration = option.duration ?? draftDuration
+        let formatTag = mediaFormatTag(for: option)
+        let category = resourceCategory(for: option)
+        let secondLine = mediaCardSecondLine(
+            category: category, duration: displayDuration, encoding: option.encoding,
+            segmentCount: option.segmentCount
+        )
+        return VStack(alignment: .leading, spacing: 4) {
+            HStack(alignment: .firstTextBaseline, spacing: 8) {
                 if let formatTag {
                     Text(formatTag)
-                        .font(.caption2.bold())
+                        .font(AppTheme.Typography.caption.weight(.semibold))
                         .foregroundStyle(.secondary)
                 }
+                Text(option.label)
+                    .font(AppTheme.Typography.body)
+                    .lineLimit(1)
             }
-            .frame(width: 60, height: 60)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.cardRadius)
-                    .stroke(AppTheme.hairline, lineWidth: 1)
-            )
-
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    Text(sizeLabel)
-                        .font(.headline)
-                    Text(option.label)
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                let secondLine = mediaCardSecondLine(
-                    category: category, duration: displayDuration, encoding: option.encoding
-                )
-                if !secondLine.isEmpty {
-                    HStack(spacing: 8) {
-                        ForEach(secondLine.indices, id: \.self) { index in
-                            if index > 0 { Text("·") }
-                            Text(secondLine[index]).lineLimit(1)
-                        }
+            if !secondLine.isEmpty {
+                HStack(spacing: 8) {
+                    ForEach(secondLine.indices, id: \.self) { index in
+                        if index > 0 { Text("·") }
+                        Text(secondLine[index]).lineLimit(1)
                     }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
                 }
+                .font(AppTheme.Typography.caption)
+                .foregroundStyle(.secondary)
             }
-            Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    /// The category-specific metadata slots beneath the size. Duration only
+    /// The category-specific metadata slots beneath the variant label. Duration only
     /// belongs to audio and video — a plain file takeover (zip, pdf, image…)
     /// must never render "unknown duration".
     private func mediaCardSecondLine(
-        category: DownloadCategory, duration: Double?, encoding: String?
+        category: DownloadCategory, duration: Double?, encoding: String?, segmentCount: Int? = nil
     ) -> [String] {
         switch category {
         case .audio, .video:
             var slots: [String] = []
             if let duration { slots.append(String(localized: "时长 \(DisplayFormatting.duration(duration))")) }
             if let encoding, !encoding.isEmpty { slots.append(encoding) }
+            if let segmentCount, segmentCount > 0 { slots.append(String(localized: "\(segmentCount) 段")) }
             return slots
         case .application:
             // The platform note derives from the file extension; fall back to
@@ -512,15 +732,13 @@ struct NewDownloadView: View {
                     Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 14) {
                         GridRow {
                             fieldLabel("分类")
-                            Picker("分类", selection: categoryBinding) {
-                                Text("自动判断").tag(DownloadCategory?.none)
-                                ForEach(DownloadCategory.allCases, id: \.self) { category in
-                                    Text(category.title).tag(DownloadCategory?.some(category))
-                                }
+                            AppMenuPicker(
+                                selection: categoryBinding,
+                                options: Self.categoryOptions,
+                                accessibilityLabel: "分类"
+                            ) { category in
+                                category?.title ?? String(localized: "自动判断")
                             }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .pointerCursorOnHover()
                         }
                         GridRow {
                             fieldLabel("保存至")
@@ -537,31 +755,7 @@ struct NewDownloadView: View {
                         GridRow {
                             fieldLabel("文件名")
                             TextField("文件名", text: filenameBinding)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        GridRow {
-                            fieldLabel("最大并行请求数")
-                            Stepper(value: $maximumParallelRequests, in: 1...64) {
-                                Text("\(maximumParallelRequests)")
-                                    .monospacedDigit()
-                            }
-                            .pointerCursorOnHover()
-                        }
-                        GridRow {
-                            fieldLabel("队列优先级")
-                            Picker("队列优先级", selection: $priority) {
-                                Text("高").tag(1)
-                                Text("普通").tag(0)
-                                Text("低").tag(-1)
-                            }
-                            .labelsHidden()
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .pointerCursorOnHover()
-                        }
-                        GridRow {
-                            fieldLabel("预期 SHA-256")
-                            TextField("预期 SHA-256", text: $expectedSHA256, prompt: Text("可选"))
-                                .textFieldStyle(.roundedBorder)
+                                .textFieldStyle(AppFieldStyle())
                         }
                     }
 
@@ -575,75 +769,188 @@ struct NewDownloadView: View {
                     Toggle("立即开始下载", isOn: $startImmediately)
                         .font(.callout)
                         .pointerCursorOnHover()
-                }
-            }
 
-            // Semantic-status message sits below the card instead of the
-            // fixed footer, so it never competes with the window height and
-            // can wrap to multiple lines without clipping the options card.
-            // The semantic-judgment status keeps its own row (never rides on
-            // resourceMessage) so every execution state stays visible.
-            if let semanticStatus {
-                semanticStatusRow(semanticStatus)
-            }
-            if let resourceMessage {
-                Label(resourceMessage, systemImage: "checkmark.circle.fill")
-                    .font(.callout)
-                    .foregroundStyle(AppTheme.success)
-                    .fixedSize(horizontal: false, vertical: true)
+                    // Rarely changed transfer settings live behind one
+                    // disclosure; the collapsed title lists every
+                    // non-default value so nothing is hidden silently.
+                    disclosureButton(
+                        title: "高级选项",
+                        isExpanded: $isAdvancedOptionsExpanded,
+                        summary: advancedOptionsSummary.isEmpty
+                            ? nil : advancedOptionsSummary.joined(separator: " · ")
+                    )
+                    if isAdvancedOptionsExpanded {
+                        advancedOptionsGrid
+                    }
+                }
             }
         }
     }
 
-    /// 语义判断服务的执行状态行（technical-spec §8.1）：五态各一行，图标与
-    /// 色调区分执行中 / 采纳 / 弃权 / 失败 / 未执行，均不阻塞确认窗口。
-    @ViewBuilder
-    private func semanticStatusRow(_ status: SemanticTitleStatus) -> some View {
+    /// Non-default advanced values (parallel requests vs. the settings
+    /// default, queue priority, expected SHA-256).
+    private var advancedOptionsSummary: [String] {
+        NewDownloadPresentation.advancedOptionsSummary(
+            expectedSHA256: expectedSHA256,
+            priority: priority,
+            maximumParallelRequests: maximumParallelRequests,
+            defaultParallelRequests: model.settings.maximumParallelRequests
+        )
+    }
+
+    private var advancedOptionsGrid: some View {
+        Grid(alignment: .leadingFirstTextBaseline, horizontalSpacing: 14, verticalSpacing: 14) {
+            GridRow {
+                fieldLabel("最大并行请求数")
+                AppNumberStepper(
+                    value: $maximumParallelRequests,
+                    in: 1...64,
+                    accessibilityLabel: Text("最大并行请求数")
+                )
+            }
+            GridRow {
+                fieldLabel("队列优先级")
+                AppMenuPicker(
+                    selection: $priority,
+                    options: Self.priorityOptions,
+                    accessibilityLabel: "队列优先级",
+                    width: AppMenuPicker<Int>.width(fitting: Self.priorityOptions.map(Self.priorityTitle))
+                ) { Self.priorityTitle($0) }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            GridRow {
+                fieldLabel("预期 SHA-256")
+                TextField("预期 SHA-256", text: $expectedSHA256, prompt: Text("可选"))
+                    .textFieldStyle(AppFieldStyle())
+            }
+        }
+    }
+
+    private static let priorityOptions = [1, 0, -1]
+
+    private static func priorityTitle(_ priority: Int) -> String {
+        switch priority {
+        case 1: String(localized: "高")
+        case -1: String(localized: "低")
+        default: String(localized: "普通")
+        }
+    }
+
+    // MARK: - Status line
+
+    /// Every status-hint candidate in tie-break order. The semantic-title
+    /// state is omitted entirely while the feature is disabled in settings.
+    private var statusHints: [NewDownloadPresentation.Hint] {
+        var hints: [NewDownloadPresentation.Hint] = []
+        if let validationMessage {
+            hints.append(
+                .init(
+                    severity: .error, text: validationMessage,
+                    systemImage: "exclamationmark.triangle.fill",
+                    offersDirectFallback: fallbackURL != nil
+                )
+            )
+        }
+        if let contextLossWarning {
+            hints.append(.init(severity: .warning, text: contextLossWarning, systemImage: "exclamationmark.triangle"))
+        }
+        var semanticHint: NewDownloadPresentation.Hint?
+        if model.settings.semanticTitleEnabled, let semanticStatus {
+            semanticHint = Self.semanticHint(for: semanticStatus)
+        }
+        if let semanticHint, semanticHint.severity == .warning {
+            hints.append(semanticHint)
+        }
+        if let resourceMessage {
+            hints.append(
+                .init(severity: .info, text: resourceMessage, systemImage: "checkmark.circle.fill", isPositive: true)
+            )
+        }
+        if let semanticHint, semanticHint.severity == .info {
+            hints.append(semanticHint)
+        }
+        return hints
+    }
+
+    /// 语义判断服务的执行状态（technical-spec §8.1）映射为状态行候选，均不阻塞确认窗口。
+    /// 只提示用户关心的结果：执行中、已采纳建议名、执行失败；「已执行但弃权」与「未执行」
+    /// 对命名结果没有影响，措辞又偏技术，不占用状态行（返回 nil）。
+    private static func semanticHint(for status: SemanticTitleStatus) -> NewDownloadPresentation.Hint? {
         switch status {
         case .running:
-            HStack(spacing: 8) {
-                ProgressView()
-                    .controlSize(.small)
-                Text("语义判断服务执行中…")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-            }
-            .fixedSize(horizontal: false, vertical: true)
+            return .init(
+                severity: .info, text: String(localized: "语义判断服务执行中…"),
+                systemImage: "hourglass", showsProgress: true
+            )
         case .adopted(let confidence):
-            semanticStatusLine(
-                String(
+            return .init(
+                severity: .info,
+                text: String(
                     localized:
                         "语义判断服务已执行：已采纳模型返回的标题（置信度 \(Self.percentText(confidence))）。"
                 ),
                 systemImage: "sparkles",
-                color: AppTheme.success
+                isPositive: true
             )
         case .abstained:
-            semanticStatusLine(
-                String(localized: "语义判断服务已执行：模型未给出可采纳的标题，已沿用常规命名。"),
-                systemImage: "info.circle",
-                color: .secondary
-            )
+            return nil
         case .failed(let detail):
-            semanticStatusLine(
-                String(localized: "语义判断服务执行失败（\(detail)），已沿用常规命名。"),
-                systemImage: "exclamationmark.triangle.fill",
-                color: AppTheme.danger
+            return .init(
+                severity: .warning,
+                text: String(localized: "语义判断服务执行失败（\(detail)），已沿用常规命名。"),
+                systemImage: "exclamationmark.triangle.fill"
             )
-        case .notInvoked(let reason):
-            semanticStatusLine(
-                String(localized: "语义判断服务未执行：\(reason)。"),
-                systemImage: "slash.circle",
-                color: .secondary
-            )
+        case .notInvoked:
+            return nil
         }
     }
 
-    private func semanticStatusLine(_ text: String, systemImage: String, color: Color) -> some View {
-        Label(text, systemImage: systemImage)
-            .font(.callout)
-            .foregroundStyle(color)
-            .fixedSize(horizontal: false, vertical: true)
+    /// The single status line, leading the footer's button row. It reserves
+    /// a fixed height, so a hint appearing or clearing never shifts the
+    /// layout; the highest-severity hint wins and the tooltip lists every current
+    /// hint, so a lower-priority one is never lost silently.
+    private var statusLine: some View {
+        let hints = statusHints
+        let primary = NewDownloadPresentation.primaryHint(from: hints)
+        return HStack(alignment: .firstTextBaseline, spacing: 12) {
+            if let primary {
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    if primary.showsProgress {
+                        ProgressView()
+                            .controlSize(.small)
+                    } else {
+                        Image(systemName: primary.systemImage)
+                    }
+                    Text(primary.text)
+                        .lineLimit(2)
+                        .truncationMode(.tail)
+                        .textSelection(.enabled)
+                }
+                .font(.callout)
+                .foregroundStyle(statusColor(for: primary))
+                .help(hints.map(\.text).joined(separator: "\n"))
+                Spacer(minLength: 0)
+                if primary.offersDirectFallback {
+                    Button("按普通文件下载") {
+                        useDirectURLFallback()
+                    }
+                    .disabled(isSubmitting || isInspectingResources)
+                }
+            } else {
+                Spacer(minLength: 0)
+            }
+        }
+        // Two callout lines fit in the reserved row, so a wrapping hint
+        // never makes the footer taller than the buttons' row.
+        .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
+    }
+
+    private func statusColor(for hint: NewDownloadPresentation.Hint) -> Color {
+        switch hint.severity {
+        case .error: return AppTheme.dangerText
+        case .warning: return AppTheme.warningText
+        case .info: return hint.isPositive ? AppTheme.successText : Color.secondary
+        }
     }
 
     private static func percentText(_ confidence: Double) -> String {
@@ -652,82 +959,88 @@ struct NewDownloadView: View {
 
     // MARK: - Footer
 
-    /// Fixed footer: transient warnings and the action buttons stay pinned
-    /// to the window's bottom edge, so the buttons never float mid-window
-    /// when the form above is short.
+    /// Fixed footer: the single status line and the action buttons stay
+    /// pinned to the window's bottom edge, so the buttons never float
+    /// mid-window when the form above is short. The whole footer is one
+    /// bottom action strip on the sidebar surface layer with a hairline top
+    /// edge (product-spec §4.0). Status and buttons share one row with equal
+    /// top and bottom insets, so the buttons sit vertically centered in the
+    /// strip; a separate status row above them used to leave an empty band
+    /// that pushed the buttons toward the bottom edge.
     private var footer: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if validationMessage != nil || contextLossWarning != nil {
-                VStack(alignment: .leading, spacing: 10) {
-                    if let validationMessage {
-                        HStack(alignment: .top, spacing: 12) {
-                            Label(validationMessage, systemImage: "exclamationmark.triangle.fill")
-                                .font(.callout)
-                                .foregroundStyle(AppTheme.danger)
-                            Spacer()
-                            if fallbackURL != nil {
-                                Button("按普通文件下载") {
-                                    useDirectURLFallback()
-                                }
-                                .disabled(isSubmitting || isInspectingResources)
-                            }
-                        }
-                    }
+            // Structural boundary between the scrolling form and the strip,
+            // spanning the dialog's full width.
+            Rectangle()
+                .fill(AppTheme.hairline)
+                .frame(height: 1)
 
-                    if let contextLossWarning {
-                        Label(contextLossWarning, systemImage: "exclamationmark.triangle")
-                            .font(.caption)
-                            .foregroundStyle(AppTheme.warning)
-                    }
-                }
-                .padding(.horizontal, 24)
-                .padding(.top, 14)
-            }
-
-            // The divider spans the dialog's full width, unaffected by content
-            // padding.
-            Divider()
-
-            HStack(alignment: .bottom) {
-                Spacer()
-                // Browser-takeover confirmations offer a secondary, non-button
-                // text action to hand the paused download back to the browser;
-                // the primary "取消" now also cancels the browser download.
-                // Underlined and bottom-aligned with the buttons; hover lifts
-                // it to the brand accent like other flat affordances.
+            HStack(alignment: .center, spacing: AppTheme.Spacing.sm) {
+                statusLine
+                    .padding(.trailing, AppTheme.Spacing.sm)
+                // Browser-takeover confirmations offer a secondary text link
+                // to hand the paused download back to the browser; the
+                // primary "取消" also cancels the browser download.
                 if isBrowserTakeoverDraft {
                     Button {
                         handBackToBrowser()
                     } label: {
                         Text("改为浏览器直接下载")
                             .font(.callout)
-                            .underline()
-                            .foregroundStyle(isHandBackHovering ? AppTheme.accent : .secondary)
                     }
-                    .buttonStyle(.plain)
-                    .onHover { isHandBackHovering = $0 }
-                    .pointerCursorOnHover()
+                    .buttonStyle(InlineLinkButtonStyle())
                     .disabled(isSubmitting)
+                    .opacity(isSubmitting ? 0.45 : 1)
+                    .padding(.trailing, AppTheme.Spacing.sm)
                 }
+                // Quiet secondary: the shared hairline button.
                 Button("取消") { cancelConfirmation() }
                     .keyboardShortcut(.cancelAction)
-                Button(startImmediately ? "开始下载" : "加入列表") {
+                Button {
                     submit()
+                } label: {
+                    // The style's 10pt inset plus 4 here: about the
+                    // label height, instead of a fixed minimum width that
+                    // left wide empty sides around a four-character title.
+                    Text(startImmediately ? "开始下载" : "加入列表")
+                        .padding(.horizontal, 4)
                 }
                 .buttonStyle(FlatHoverButtonStyle(prominent: true))
                 .keyboardShortcut(.defaultAction)
                 .disabled(isSubmitting || resolvedOptions.isEmpty)
             }
             .padding(.horizontal, 24)
-            .padding(.top, 14)
-            .padding(.bottom, 20)
+            .padding(.vertical, 14)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(AppTheme.surfaceSidebar)
     }
 
     private func fieldLabel(_ text: LocalizedStringKey) -> some View {
         Text(text)
             .font(.callout)
             .foregroundStyle(.secondary)
+            .frame(width: Self.fieldLabelWidth, alignment: .leading)
+    }
+
+    /// One label column for the options grid and the advanced-options grid,
+    /// so their fields start at the same x: the widest label in the current
+    /// language (callout font).
+    private static let fieldLabelWidth: CGFloat = {
+        let labels: [String] = [
+            String(localized: "分类"), String(localized: "保存至"), String(localized: "文件名"),
+            String(localized: "最大并行请求数"), String(localized: "队列优先级"), String(localized: "预期 SHA-256"),
+        ]
+        let font = NSFont.preferredFont(forTextStyle: .callout)
+        let widest = labels.map { ($0 as NSString).size(withAttributes: [.font: font]).width }.max() ?? 0
+        return widest.rounded(.up) + 2
+    }()
+
+    private func siteLoginCaption(_ text: LocalizedStringKey) -> some View {
+        Text(text)
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     // MARK: - Actions
@@ -768,16 +1081,13 @@ struct NewDownloadView: View {
         closeView()
     }
 
-    private var selectedOptionBinding: Binding<String?> {
-        Binding(
-            get: { selectedOptionID ?? resolvedOptions.first?.id },
-            set: { selectedOptionID = $0 }
-        )
-    }
-
     private var selectedMediaOption: DownloadMediaOption? {
         resolvedOptions.first(where: { $0.id == selectedOptionID }) ?? resolvedOptions.first
     }
+
+    /// 「自动判断」first, then every category in declaration order.
+    private static let categoryOptions: [DownloadCategory?] =
+        [nil] + DownloadCategory.allCases.map { Optional($0) }
 
     private var categoryBinding: Binding<DownloadCategory?> {
         Binding(
@@ -1025,6 +1335,7 @@ struct NewDownloadView: View {
             filename = option.filename
         }
         sourceKind = option.sourceKind
+        backend = option.backend
         if let optionContext = option.requestContext {
             requestContext = optionContext
         }
@@ -1091,6 +1402,7 @@ struct NewDownloadView: View {
                 ? .modelJudged : (initialDraft?.filenameHintSource ?? .urlPath))
         let title = pageTitle
         let context = requestContext
+        let credentialID = selectedSiteCredentialID
         let declaredMimeType = mimeType
         Task { @MainActor in
             defer {
@@ -1107,6 +1419,7 @@ struct NewDownloadView: View {
                     filenameHintSource: hintSource,
                     sourceKind: sourceKind,
                     requestContext: context,
+                    siteCredentialID: credentialID,
                     pageTitle: title,
                     mimeType: declaredMimeType
                 )
@@ -1118,14 +1431,26 @@ struct NewDownloadView: View {
                     throw WebPageMediaDiscoveryError.noCandidates
                 }
                 resolvedOptions = options
-                selectedOptionID = options[0].id
-                sourceKind = options[0].sourceKind
-                backend = options[0].backend
-                if let optionContext = options[0].requestContext {
+                // A resolved single address switches to its one-line
+                // read-only form; "编辑" brings the field back.
+                if pastedBatchAddresses == nil {
+                    isAddressEditing = false
+                }
+                // A remembered quality wins over the list order; without a
+                // match (or without a preference) the first option stays.
+                selectedOptionID =
+                    QualityPreference.preferredOptionID(
+                        in: options,
+                        preferredHeight: model.settings.preferredVideoHeight
+                    ) ?? options[0].id
+                let selected = options.first(where: { $0.id == selectedOptionID }) ?? options[0]
+                sourceKind = selected.sourceKind
+                backend = selected.backend
+                if let optionContext = selected.requestContext {
                     requestContext = optionContext
                 }
                 if !hasUserOrSemanticName {
-                    filename = options[0].filename
+                    filename = selected.filename
                 }
                 // 单资源不再提示「资源已找到」——按钮行已显示「已找到 N 个资源」，
                 // 复述没有信息量；多资源时说明列表是画质/格式变体，需要用户选择。
@@ -1226,6 +1551,7 @@ struct NewDownloadView: View {
                         expectedSHA256: nil,
                         startImmediately: startImmediately,
                         sourceKind: plan.sourceKind,
+                        siteCredentialID: model.siteCredentialStore.bestMatch(for: url)?.id,
                         automaticRename: true,
                         priority: priority,
                         selectionIntent: clickDate
@@ -1266,9 +1592,24 @@ struct NewDownloadView: View {
             )
             return
         }
+        let credentialID: UUID?
+        if let selectedSiteCredentialID {
+            guard let currentURL,
+                let credential = model.siteCredentialStore.credential(id: selectedSiteCredentialID, for: currentURL)
+            else {
+                validationMessage = SiteCredentialStoreError.credentialUnavailable.localizedDescription
+                return
+            }
+            credentialID =
+                currentURL.isSameHTTPOrigin(as: selectedOption.url) && credential.matches(selectedOption.url)
+                ? selectedSiteCredentialID : nil
+        } else {
+            credentialID = nil
+        }
         validationMessage = nil
         isSubmitting = true
         let enteredFilename = filename
+        let submittedContext = requestContext
         // Captured at click time (not inside the deferred task) so the model
         // can tell whether the user moved their table selection afterwards;
         // a late auto-select must never steal focus back to the new task.
@@ -1285,6 +1626,23 @@ struct NewDownloadView: View {
                 }
                 let destination = URL(fileURLWithPath: destinationDirectory, isDirectory: true)
                     .appendingPathComponent(safeName)
+                let preparedTakeover: PreparedInteractiveTakeover?
+                if let draftID = initialDraft?.takeoverDraftID {
+                    preparedTakeover = try await model.prepareInteractiveTakeover(
+                        draftID,
+                        request: DownloadRequest(
+                            url: selectedOption.url,
+                            destination: destination,
+                            sourceKind: selectedOption.sourceKind,
+                            maximumParallelRequests: maximumParallelRequests,
+                            requestContext: submittedContext,
+                            backend: selectedOption.backend
+                        ),
+                        siteCredentialID: credentialID
+                    )
+                } else {
+                    preparedTakeover = nil
+                }
                 if saveCategoryPath, let category = categoryOverride {
                     model.settings.categoryPaths[category.rawValue] = destinationDirectory
                 }
@@ -1295,7 +1653,8 @@ struct NewDownloadView: View {
                     expectedSHA256: expectedSHA256,
                     startImmediately: startImmediately,
                     sourceKind: selectedOption.sourceKind,
-                    requestContext: requestContext,
+                    requestContext: submittedContext,
+                    siteCredentialID: credentialID,
                     // Conflicting names always get a " (N)" suffix instead of
                     // an error — even when the user edited the filename — so
                     // a submission never fails just because the name is taken.
@@ -1309,9 +1668,11 @@ struct NewDownloadView: View {
                     categoryOverride: categoryOverride,
                     mimeType: mimeType,
                     selectionIntent: clickDate,
-                    takeoverDraftID: initialDraft?.takeoverDraftID
+                    preparedTakeover: preparedTakeover
                 )
                 onSubmitSuccess?()
+                closeView()
+            } catch BrowserTakeoverError.resourceUnavailable {
                 closeView()
             } catch {
                 validationMessage = error.localizedDescription
@@ -1364,9 +1725,9 @@ private enum SemanticTitleStatus: Equatable {
     case notInvoked(reason: String)
 }
 
-/// Input style with an explicit outline: the system `.roundedBorder` is too
-/// faint against the form background in light mode. Paints a solid field
-/// background and a visible border that adapt to both appearances.
+/// Taller variant of the shared `AppField` look for this window's main
+/// inputs (address, file name): same fill and outline as every other field
+/// in the app, with roomier padding.
 private struct ClearInputFieldStyle: TextFieldStyle {
     func _body(configuration: TextField<Self._Label>) -> some View {
         configuration
@@ -1374,14 +1735,67 @@ private struct ClearInputFieldStyle: TextFieldStyle {
             .padding(.horizontal, 9)
             .padding(.vertical, 7)
             .frame(maxWidth: .infinity, alignment: .leading)
+            // Built-in modifiers only: this body is not main-actor isolated.
             .background(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Color(nsColor: .textBackgroundColor))
+                AppField.fill,
+                in: RoundedRectangle(cornerRadius: AppField.cornerRadius, style: .continuous)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .stroke(Color.secondary.opacity(0.55), lineWidth: 1)
+                RoundedRectangle(cornerRadius: AppField.cornerRadius, style: .continuous)
+                    .strokeBorder(AppField.stroke, lineWidth: 1)
             )
+    }
+}
+
+/// Disclosure header for the site-login and advanced-options sections,
+/// matching `RowDisclosureGroupStyle`: the whole row is one button with a
+/// soft hover fill, a pointer cursor and a chevron that rotates when
+/// expanded. The optional summary stays visible while collapsed. Not a
+/// DisclosureGroup because the expanded content is laid out by the caller
+/// (flush with the label instead of indented).
+private struct NewDownloadDisclosureHeader: View {
+    let title: LocalizedStringKey
+    @Binding var isExpanded: Bool
+    var summary: String?
+    @State private var isHovering = false
+
+    var body: some View {
+        Button {
+            isExpanded.toggle()
+        } label: {
+            HStack(spacing: AppTheme.Spacing.sm) {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+                    .rotationEffect(.degrees(isExpanded ? 90 : 0))
+                    .quickAnimation(value: isExpanded)
+                Text(title)
+                    .font(AppTheme.Typography.sectionTitle)
+                    .foregroundStyle(Color.primary)
+                if let summary, !isExpanded {
+                    Text(summary)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.accentText)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .padding(.horizontal, AppTheme.Spacing.sm)
+            .frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
+            .background(
+                Color.primary.opacity(isHovering ? 0.05 : 0),
+                in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
+            )
+            .quickAnimation(value: isHovering)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        // Keep the title aligned with the content around it; the hover fill
+        // extends into the card's padding instead.
+        .padding(.horizontal, -AppTheme.Spacing.sm)
+        .onHover { isHovering = $0 }
+        .pointerCursorOnHover()
+        .accessibilityValue(isExpanded ? Text("已展开") : Text("已折叠"))
     }
 }
 

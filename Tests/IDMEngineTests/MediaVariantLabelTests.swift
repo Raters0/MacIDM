@@ -62,6 +62,9 @@ final class MediaVariantLabelTests: XCTestCase {
         XCTAssertEqual(MediaVariantLabel.family(forCodecs: "opus"), "Opus")
         // For combined strings, take the first comma-separated entry (usually the video codec).
         XCTAssertEqual(MediaVariantLabel.family(forCodecs: "avc1.640028,mp4a.40.2"), "H.264")
+        // X/Twitter HLS lists audio first; the video track still names the family.
+        XCTAssertEqual(MediaVariantLabel.family(forCodecs: "mp4a.40.2,avc1.640020"), "H.264")
+        XCTAssertNil(MediaVariantLabel.family(forCodecs: "vp8,opus"))
         XCTAssertNil(MediaVariantLabel.family(forCodecs: "vp8"))
         XCTAssertNil(MediaVariantLabel.family(forCodecs: "  "))
         XCTAssertNil(MediaVariantLabel.family(forCodecs: nil))

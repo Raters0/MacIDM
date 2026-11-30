@@ -4,6 +4,22 @@ import XCTest
 @testable import IDMEngine
 
 final class HTTPContextTests: XCTestCase {
+    func testBasicAuthorizationStaysOnTheOriginalOrigin() throws {
+        let original = try XCTUnwrap(URL(string: "https://example.com/private/file.zip"))
+        let context = DownloadRequestContext(authorization: "Basic dXNlcjpwYXNz", authorizationOriginURL: original)
+        var sameOrigin = URLRequest(url: original)
+        context.apply(to: &sameOrigin, boundTo: original)
+        XCTAssertEqual(sameOrigin.value(forHTTPHeaderField: "Authorization"), "Basic dXNlcjpwYXNz")
+
+        var crossOrigin = URLRequest(url: try XCTUnwrap(URL(string: "https://cdn.example.net/file.zip")))
+        context.apply(to: &crossOrigin, boundTo: crossOrigin.url!)
+        XCTAssertNil(crossOrigin.value(forHTTPHeaderField: "Authorization"))
+
+        var downgrade = URLRequest(url: try XCTUnwrap(URL(string: "http://example.com/private/file.zip")))
+        context.apply(to: &downgrade, boundTo: original)
+        XCTAssertNil(downgrade.value(forHTTPHeaderField: "Authorization"))
+    }
+
     func testCookieContextIsAppliedToProbeAndTransfer() async throws {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -53,6 +69,56 @@ final class HTTPContextTests: XCTestCase {
 
         XCTAssertEqual(result.byteCount, 65_536)
         XCTAssertEqual(try Data(contentsOf: result.destination).count, 65_536)
+    }
+
+    func testBasicCredentialCompletesProtectedDownloadAndWrongCredentialGets401() async throws {
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let port = Int.random(in: 20_000...40_000)
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = [
+            root.appendingPathComponent("Tests/Support/http-fixture-server.py").path,
+            "--port", String(port),
+        ]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer {
+            if process.isRunning {
+                process.terminate()
+                process.waitUntilExit()
+            }
+        }
+        let url = try XCTUnwrap(URL(string: "http://127.0.0.1:\(port)/basic?size=65536"))
+        try await waitUntilReady(URL(string: "http://127.0.0.1:\(port)/range?size=1")!)
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("MacIDMBasicContextTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+
+        let wrong = DownloadRequest(
+            url: url,
+            destination: directory.appendingPathComponent("wrong.bin"),
+            requestContext: DownloadRequestContext(authorization: "Basic d3Jvbmc6d3Jvbmc=")
+        )
+        do {
+            _ = try await HTTPHandler().probe(wrong)
+            XCTFail("Expected HTTP 401")
+        } catch let error as IDMError {
+            XCTAssertEqual(error, .authenticationRequired)
+        }
+
+        let result = try await DownloadEngine().download(
+            DownloadRequest(
+                url: url,
+                destination: directory.appendingPathComponent("authorized.bin"),
+                requestContext: DownloadRequestContext(authorization: "Basic dXNlcjpwYXNz")
+            )
+        )
+        XCTAssertEqual(result.byteCount, 65_536)
     }
 
     func testRangeProbe403CanStillCompleteSingleStreamTransfer() async throws {

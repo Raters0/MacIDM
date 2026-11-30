@@ -106,6 +106,81 @@ final class BridgeLaunchIntentTests: XCTestCase {
             BridgeLaunchIntent.isUserInitiatedRequest(request(type: "download.browserCancelled")))
     }
 
+    func testLaunchDecisionNeverLaunchesWhenHandshakeRejectedOrHostReplaced() {
+        let activate = request(type: "app.activate")
+        let enqueue = request(type: "download.enqueue")
+        let abandon = request(type: "download.abandon")
+        let ping = request(type: "ping")
+
+        // 握手被拒（connectionClosed / unauthenticatedClient）代表 App 已在监听，绝不能再 open。
+        XCTAssertFalse(
+            BridgeLaunchIntent.launchDecision(
+                for: activate,
+                quitIntentPresent: false,
+                connectionError: .connectionClosed,
+                executableReplaced: false
+            ).shouldLaunch
+        )
+        XCTAssertFalse(
+            BridgeLaunchIntent.launchDecision(
+                for: enqueue,
+                quitIntentPresent: false,
+                connectionError: .unauthenticatedClient,
+                executableReplaced: false
+            ).shouldLaunch
+        )
+
+        // 宿主二进制已被覆盖替换时，无论什么请求都绝不能拉起 App。
+        XCTAssertFalse(
+            BridgeLaunchIntent.launchDecision(
+                for: enqueue,
+                quitIntentPresent: false,
+                connectionError: .connectionFailed,
+                executableReplaced: true
+            ).shouldLaunch
+        )
+
+        // download.abandon 在 App 未运行时绝不应拉起或弹出 App。
+        XCTAssertFalse(
+            BridgeLaunchIntent.launchDecision(
+                for: abandon,
+                quitIntentPresent: false,
+                connectionError: .connectionFailed,
+                executableReplaced: false
+            ).shouldLaunch
+        )
+
+        // 冷启动背景 ping 允许拉起但必须后台启动（-g），不得弹出主窗口。
+        let pingColdStart = BridgeLaunchIntent.launchDecision(
+            for: ping,
+            quitIntentPresent: false,
+            connectionError: .connectionFailed,
+            executableReplaced: false
+        )
+        XCTAssertTrue(pingColdStart.shouldLaunch)
+        XCTAssertTrue(pingColdStart.launchInBackground)
+
+        // 明确退出标记存在时，背景 ping 保持抑制。
+        XCTAssertFalse(
+            BridgeLaunchIntent.launchDecision(
+                for: ping,
+                quitIntentPresent: true,
+                connectionError: .connectionFailed,
+                executableReplaced: false
+            ).shouldLaunch
+        )
+
+        // 用户主动动作需要聚焦前端窗口。
+        let enqueueDecision = BridgeLaunchIntent.launchDecision(
+            for: enqueue,
+            quitIntentPresent: true,
+            connectionError: .connectionFailed,
+            executableReplaced: false
+        )
+        XCTAssertTrue(enqueueDecision.shouldLaunch)
+        XCTAssertFalse(enqueueDecision.launchInBackground)
+    }
+
     private func request(
         type: String,
         payload: [String: JSONValue] = [:]

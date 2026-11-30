@@ -100,6 +100,12 @@ class Handler(BaseHTTPRequestHandler):
             self.end_headers()
             return
 
+        if parsed.path == "/basic" and self.headers.get("Authorization") != "Basic dXNlcjpwYXNz":
+            self.send_response(401)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
         if parsed.path == "/status/401":
             self.send_response(401)
             self.send_header("Content-Length", "0")

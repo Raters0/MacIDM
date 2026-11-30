@@ -26,7 +26,15 @@ struct SidebarView: View {
                 filterRow(.completed, systemImage: "checkmark.circle", counts: counts)
 
                 sectionHeader(String(localized: "队列"))
-                queueRow(nil, title: model.mainQueueTitle, isPaused: false, counts: counts)
+                queueRow(nil, title: model.mainQueueTitle, isPaused: model.settings.mainQueuePaused, counts: counts)
+                    .contextMenu {
+                        Button(model.settings.mainQueuePaused ? "开始队列" : "停止队列") {
+                            model.setMainQueuePaused(!model.settings.mainQueuePaused)
+                        }
+                        Button("打开调度器…") {
+                            SchedulerWindowPresenter.shared.show(model: model)
+                        }
+                    }
                 ForEach(model.queues) { queue in
                     queueRow(queue.id, title: queue.name, isPaused: queue.isPaused, counts: counts)
                         .contextMenu { queueMenu(queue) }
@@ -43,7 +51,7 @@ struct SidebarView: View {
                             .foregroundStyle(.secondary)
                         Spacer(minLength: 0)
                     }
-                    .font(.callout)
+                    .font(AppTheme.Typography.body)
                     .padding(.horizontal, 8)
                     .frame(height: 32)
                     .contentShape(Rectangle())
@@ -58,7 +66,12 @@ struct SidebarView: View {
 
                 sectionHeader(String(localized: "分类"))
                 ForEach(DownloadCategory.allCases, id: \.self) { category in
-                    filterRow(.category(category), systemImage: category.systemImage, counts: counts)
+                    filterRow(
+                        .category(category),
+                        systemImage: category.systemImage,
+                        iconTint: AppTheme.categoryColor(for: category),
+                        counts: counts
+                    )
                 }
             }
             .padding(.horizontal, 10)
@@ -148,6 +161,7 @@ struct SidebarView: View {
                     .foregroundStyle(isSelected ? AppTheme.accent : Color.secondary)
                     .frame(width: 18)
                 Text(title)
+                    .fontWeight(isSelected ? .semibold : .regular)
                     .lineLimit(1)
                 if isPaused {
                     Image(systemName: "pause.circle.fill")
@@ -159,7 +173,7 @@ struct SidebarView: View {
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            .font(.callout)
+            .font(AppTheme.Typography.body)
             .padding(.horizontal, 8)
             .frame(height: 32)
             .background(rowBackground(isSelected: isSelected))
@@ -172,25 +186,30 @@ struct SidebarView: View {
     private func filterRow(
         _ filter: SidebarFilter,
         systemImage: String,
+        iconTint: Color? = nil,
         counts: SidebarCounts
     ) -> some View {
         let isSelected = model.sidebarFilter == filter
+        // Category rows keep their fixed category color (product-spec §4.0)
+        // whether selected or not; other rows stay secondary / accent.
+        let resolvedIconTint = iconTint ?? (isSelected ? AppTheme.accent : Color.secondary)
         return Button {
             model.sidebarFilter = filter
         } label: {
             HStack(spacing: 8) {
                 Image(systemName: systemImage)
                     .font(.system(size: 13))
-                    .foregroundStyle(isSelected ? AppTheme.accent : Color.secondary)
+                    .foregroundStyle(resolvedIconTint)
                     .frame(width: 18)
                 Text(filter.title)
+                    .fontWeight(isSelected ? .semibold : .regular)
                     .lineLimit(1)
                 Spacer(minLength: 8)
                 Text(count(for: filter, in: counts), format: .number)
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
-            .font(.callout)
+            .font(AppTheme.Typography.body)
             .padding(.horizontal, 8)
             .frame(height: 32)
             .background(rowBackground(isSelected: isSelected))
@@ -202,26 +221,17 @@ struct SidebarView: View {
 
     private func sectionHeader(_ title: String) -> some View {
         Text(title)
-            .font(.caption.weight(.semibold))
+            .font(AppTheme.Typography.groupHeader)
             .foregroundStyle(.secondary)
             .textCase(nil)
-            .padding(.top, 12)
+            .padding(.top, AppTheme.Spacing.lg)
             .padding(.bottom, 2)
             .padding(.leading, 8)
     }
 
-    /// Soft tint + hairline outline. Deliberately pale: the previous
-    /// saturated selection blue made the row icons unreadable.
+    /// Shared with the Settings page sidebar so both windows select alike.
     private func rowBackground(isSelected: Bool) -> some View {
-        RoundedRectangle(cornerRadius: AppTheme.cornerRadius)
-            .fill(isSelected ? AppTheme.selectionFill : Color.clear)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.cornerRadius)
-                    .strokeBorder(
-                        isSelected ? AppTheme.selectionOutline : Color.clear,
-                        lineWidth: 1
-                    )
-            )
+        SidebarSelectionBackground(isSelected: isSelected)
     }
 
     private func count(for filter: SidebarFilter, in counts: SidebarCounts) -> Int {

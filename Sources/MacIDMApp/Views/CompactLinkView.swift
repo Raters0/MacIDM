@@ -23,7 +23,7 @@ struct CompactLinkView: View {
                 }
                 .accessibilityValue(expanded ? Text("已展开") : Text("已折叠"))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(InlineLinkButtonStyle())
             if expanded {
                 ScrollView {
                     Text(value)

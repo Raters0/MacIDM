@@ -12,12 +12,16 @@
   --danger: var(--macidm-danger);
   --success: var(--macidm-success);
   --warning: var(--macidm-warning);
+  --motion: var(--macidm-motion);
 }
 
 * { box-sizing: border-box; }
 
 body {
   margin: 0;
+  background: var(--macidm-surface-base);
+  color: var(--macidm-text-primary);
+  font-size: 13px;
   min-width: 340px;
   max-width: 400px;
   /* Anchor for the top-center toast (shared/panel-ui.js). */
@@ -43,7 +47,7 @@ h1, h2, p { margin: 0; }
   border-radius: var(--macidm-radius);
 }
 
-h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
+h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
 
 /* Section labels bucketing the candidate list (媒体 / 图片 / 其他) with a
    count each; only rendered when more than one section is populated. */
@@ -58,7 +62,14 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 /* Quick cookie-authorization shortcut beside the title. The generic button
    rule sets width:100%, so this class pins it back to content width. */
 .cookie-shortcut {
-  flex: none;
+  /* The one header item allowed to shrink: in a narrow English popup
+     ("Authorize cookies" + "Not connected") it truncates with an ellipsis
+     so the status pill and the ⋯ button always stay visible. The full
+     label remains in the tooltip. */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   width: auto;
   border: none;
   background: var(--accent-soft);
@@ -75,18 +86,37 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 .cookie-shortcut:hover:not(:disabled) { background: var(--macidm-accent-outline); filter: none; }
 .cookie-shortcut[hidden] { display: none; }
 
-.status-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--macidm-neutral);
+/* Connection capsule (product-spec §4.0 status pill): 11px medium text on
+   a 12% wash of the state color, with a matching dot. Neutral until the
+   first popup.status reply arrives. */
+.status-pill {
+  --state: var(--macidm-neutral);
+  --state-text: var(--text-secondary);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   margin-left: auto;
   flex: none;
-  transition: background 0.2s ease;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--state) 12%, transparent);
+  color: var(--state-text);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: default;
+  transition: background-color var(--motion), color var(--motion);
 }
-
-.status-dot.online { background: var(--success); }
-.status-dot.offline { background: var(--danger); }
+.status-pill.online { --state: var(--macidm-success-text); --state-text: var(--macidm-success-text); }
+.status-pill.offline { --state: var(--macidm-danger-text); --state-text: var(--macidm-danger-text); }
+.status-pill-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state);
+  flex: none;
+}
 
 .icon-button {
   background: transparent;
@@ -108,22 +138,24 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
 }
 
 .icon-button:hover { background: var(--macidm-fill-subtle); color: var(--accent-text); filter: none; }
+.icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .icon-button svg { width: 15px; height: 15px; fill: currentColor; }
 
-/* ⋯ menu: same translucent surface as the overlay panel. It hangs inside
-   .app-header, so right:0 aligns its right edge with the ⋯ button's. */
+/* ⋯ menu: solid elevated surface with the panel radius (same surface as
+   the in-page panel). It hangs inside .app-header, so right:0 aligns its
+   right edge with the ⋯ button's. */
 .menu {
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
   z-index: 6;
-  background: light-dark(rgba(255, 255, 255, 0.97), rgba(32, 35, 41, 0.97));
-  backdrop-filter: blur(8px);
-  border: 1px solid var(--divider);
-  border-radius: var(--macidm-radius-card);
-  box-shadow: light-dark(0 8px 24px rgba(15, 23, 42, 0.16), 0 8px 24px rgba(0, 0, 0, 0.4));
+  background: var(--macidm-surface-elevated);
+  border: 1px solid light-dark(transparent, var(--divider));
+  border-radius: var(--macidm-radius-panel);
+  box-shadow: 0 0 0 0.5px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.6)),
+    0 10px 28px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.45));
   padding: 6px;
-  min-width: 228px;
+  min-width: 236px;
   overflow-y: auto;
 }
 
@@ -132,34 +164,89 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
   align-items: center;
   justify-content: space-between;
   gap: 20px;
-  padding: 7px 8px;
-  font-size: 12px;
+  min-height: 30px;
+  padding: 5px 8px;
+  font-size: 13px;
   border-radius: var(--macidm-radius);
+  transition: background-color var(--motion);
 }
 
-.menu-row > span:first-child { font-weight: 500; }
+.menu-row:hover { background: var(--macidm-fill-subtle); }
 
 .menu-value { color: var(--text-secondary); font-size: 11px; }
 
 .menu-arrow { color: var(--text-secondary); font-size: 12px; }
 
 .menu-row.clickable { cursor: pointer; }
-.menu-row.clickable:hover { background: var(--macidm-fill-subtle); }
 .menu-row.clickable:hover .menu-arrow { color: var(--accent-text); }
+.menu-row.clickable:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 
 .menu-divider { height: 1px; background: var(--divider); margin: 4px 8px; }
 
-.menu input[type="checkbox"] { accent-color: var(--accent); }
+/* Switches: the inputs stay real checkboxes (role="switch", keyboard and
+   label activation unchanged); only the rendering is replaced by a track
+   and knob in the accent color. */
+.menu input[type="checkbox"][role="switch"] {
+  appearance: none;
+  -webkit-appearance: none;
+  position: relative;
+  flex: none;
+  width: 30px;
+  height: 18px;
+  margin: 0;
+  border-radius: 999px;
+  background: light-dark(rgba(15, 23, 42, 0.16), rgba(255, 255, 255, 0.18));
+  cursor: pointer;
+  transition: background-color var(--motion);
+}
+.menu input[type="checkbox"][role="switch"]::before {
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.25);
+  transition: transform var(--motion);
+}
+.menu input[type="checkbox"][role="switch"]:checked { background: var(--accent); }
+.menu input[type="checkbox"][role="switch"]:checked::before { transform: translateX(12px); }
+.menu input[type="checkbox"][role="switch"]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.menu input[type="checkbox"][role="switch"]:disabled { opacity: 0.45; cursor: default; }
 
 /* Threshold input rows: the number input + right-aligned KB unit form one
    group; the whole group is disabled while governance is off. */
-.menu-subheading {
-  padding: 6px 8px 2px;
-  font-size: 10px;
+/* "Advanced" disclosure for developer-facing thresholds: collapsed by
+   default so the primary menu keeps only everyday switches. */
+.menu-advanced > summary {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 8px;
+  font-size: 11px;
   font-weight: 600;
   color: var(--text-secondary);
-  letter-spacing: 0.02em;
+  border-radius: var(--macidm-radius);
+  cursor: pointer;
+  list-style: none;
+  transition: background-color var(--motion), color var(--motion);
 }
+.menu-advanced > summary::-webkit-details-marker { display: none; }
+.menu-advanced > summary:hover { background: var(--macidm-fill-subtle); color: inherit; }
+.menu-advanced > summary::before {
+  content: "›";
+  display: inline-block;
+  width: 8px;
+  font-size: 13px;
+  line-height: 1;
+  text-align: center;
+  transition: transform var(--motion);
+}
+.menu-advanced[open] > summary::before { transform: rotate(90deg); }
+.menu-advanced > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .threshold-row { gap: 12px; }
 .threshold-row > span:first-child { font-weight: 400; }
 .threshold-input-group {
@@ -176,8 +263,8 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
   font-size: 11px;
   text-align: right;
   color: inherit;
-  background: var(--macidm-fill-subtle);
-  border: 1px solid var(--divider);
+  background: light-dark(#fff, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--macidm-structural-hairline);
   border-radius: var(--macidm-radius);
 }
 .threshold-input:focus-visible {
@@ -198,7 +285,7 @@ h1 { font-size: 15px; font-weight: 700; letter-spacing: -0.01em; }
   margin-bottom: 6px;
 }
 
-h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
+h2 { font-size: 13px; font-weight: 600; color: var(--macidm-text-primary); }
 
 .section-heading span {
   color: var(--text-secondary);
@@ -228,10 +315,6 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
   to { transform: rotate(360deg); }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .sniff-spinner { animation-duration: 2.4s; }
-}
-
 .media-list {
   max-height: 300px;
   overflow-y: auto;
@@ -258,11 +341,39 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 .media-row {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   padding: 8px 6px;
   border-top: 1px solid var(--divider);
   flex-wrap: wrap;
+  transition: background-color var(--motion);
 }
+
+/* File-type badge (product-spec §4.0): category color at 14% under a glyph
+   in the category color; category colors never express status. */
+.cat-badge {
+  --cat: var(--macidm-cat-other);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  color: var(--cat);
+  background: color-mix(in srgb, var(--cat) 14%, transparent);
+}
+.cat-badge svg {
+  display: block;
+  width: 12px;
+  height: 12px;
+}
+.cat-badge[data-cat="video"] { --cat: var(--macidm-cat-video); }
+.cat-badge[data-cat="audio"] { --cat: var(--macidm-cat-audio); }
+.cat-badge[data-cat="image"] { --cat: var(--macidm-cat-image); }
+.cat-badge[data-cat="document"] { --cat: var(--macidm-cat-document); }
+.cat-badge[data-cat="archive"] { --cat: var(--macidm-cat-archive); }
+.cat-badge[data-cat="application"] { --cat: var(--macidm-cat-application); }
+.cat-badge[data-cat="other"] { --cat: var(--macidm-cat-other); }
 
 .media-row:first-child { border-top: none; }
 
@@ -273,8 +384,8 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 13px;
+  font-weight: 500;
   line-height: 1.4;
 }
 
@@ -297,25 +408,8 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--text-secondary);
-  font-size: 10px;
-  font-weight: 500;
-  margin-top: 2px;
-}
-
-.media-meta .meta-icon {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 12px;
-  height: 12px;
-  flex: none;
-  color: var(--text-secondary);
-}
-
-.media-meta .meta-icon svg {
-  display: block;
-  width: 12px;
-  height: 12px;
+  font-size: 11px;
+  margin-top: 1px;
 }
 
 .media-meta .meta-text {
@@ -357,7 +451,7 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
   font-size: 14px;
   line-height: 1;
   flex: none;
-  transition: transform 0.15s ease;
+  transition: transform var(--motion);
 }
 
 .media-row.open .pv-chevron { transform: rotate(90deg); }
@@ -365,7 +459,7 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 /* Accordion quality options expand in place, directly below their row. */
 .pv-sub {
   width: 100%;
-  padding: 2px 4px 6px 8px;
+  padding: 2px 4px 6px 30px;
 }
 
 /* Inline media preview (opt-in): a bounded player at the top of the expanded
@@ -390,7 +484,8 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 
 .pv-opt {
   padding: 6px 10px;
-  font-size: 11px;
+  font-size: 12px;
+  transition: background-color var(--motion), color var(--motion);
   cursor: pointer;
   border-radius: var(--macidm-radius);
   white-space: nowrap;
@@ -400,6 +495,57 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
 
 .pv-opt:hover { background: var(--macidm-fill-subtle); color: var(--accent-text); }
 
+/* Resolution-grouped quality rows (§5.7): one fixed-column grid per row —
+   resolution (first row of a group only, column reserved) · codec chip ·
+   compact tags · bitrate · size — equal row height, one hairline between
+   resolution groups, no alternate-row indent. */
+.pv-opt:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pv-group + .pv-group { border-top: 1px solid var(--divider); }
+.pv-opt.pv-row {
+  display: grid;
+  /* resolution · codec · bitrate · tags (flexible) · size, as in the page
+     panel: the only flexible gap is before the size column. */
+  grid-template-columns: 40px 44px 60px minmax(0, 1fr) 70px;
+  align-items: center;
+  column-gap: var(--macidm-space-2);
+  height: 28px;
+  padding-top: 0;
+  padding-bottom: 0;
+  text-overflow: clip;
+}
+.pv-res { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+.pv-codec {
+  width: 100%;
+  padding: 0 4px;
+  border-radius: var(--macidm-radius);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  text-align: center;
+  background: var(--macidm-fill-subtle);
+  color: var(--text-secondary);
+}
+.pv-codec.pv-empty { background: none; }
+.pv-extras { display: flex; gap: var(--macidm-space-1); min-width: 0; overflow: hidden; }
+.pv-tag {
+  flex: none;
+  padding: 0 5px;
+  border-radius: var(--macidm-radius);
+  font-size: 10px;
+  font-weight: 500;
+  line-height: 16px;
+  background: var(--macidm-fill-subtle);
+  color: var(--text-secondary);
+}
+.pv-bitrate,
+.pv-size { text-align: right; font-variant-numeric: tabular-nums; overflow: hidden; }
+.pv-bitrate { font-size: 11px; color: var(--text-secondary); }
+.pv-row > .pv-res { grid-column: 1; grid-row: 1; }
+.pv-row > .pv-codec { grid-column: 2; grid-row: 1; }
+.pv-row > .pv-bitrate { grid-column: 3; grid-row: 1; text-align: left; }
+.pv-row > .pv-extras { grid-column: 4; grid-row: 1; }
+.pv-row > .pv-size { grid-column: 5; grid-row: 1; }
+
 .pv-opt.parsing { color: var(--text-secondary); cursor: default; }
 .pv-opt.parsing:hover { background: transparent; color: var(--text-secondary); }
 
@@ -407,6 +553,8 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
    button (cookie authorization needs an explicit user gesture). */
 .media-error-row {
   width: 100%;
+  /* Aligns under the title, past the 20px badge and the row gap. */
+  padding-left: 30px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -420,8 +568,9 @@ h2 { font-size: 12px; font-weight: 600; color: var(--text-secondary); }
   overflow-wrap: anywhere;
 }
 
-/* The single exception button inside a parse-failure row: same hairline
-   language as the bottom primary action, locked to a compact size. */
+/* The single exception button inside a parse-failure row: a secondary
+   outline button (the accent fill is reserved for the bottom primary
+   action), locked to a compact size. */
 button.media-action {
   background: transparent;
   color: inherit;
@@ -433,7 +582,7 @@ button.media-action {
   padding: 0 8px;
   width: auto;
   flex: none;
-  transition: background 0.15s ease, color 0.15s ease;
+  transition: background-color var(--motion), color var(--motion);
 }
 
 button.media-action:hover:not(:disabled) {
@@ -464,10 +613,15 @@ button.media-action:hover:not(:disabled) {
 }
 
 .fragment-group > summary::before {
-  content: "▶";
-  font-size: 9px;
-  transition: transform 0.15s ease;
+  content: "›";
+  display: inline-block;
+  width: 8px;
+  font-size: 13px;
+  line-height: 1;
+  text-align: center;
+  transition: transform var(--motion);
 }
+.fragment-group > summary::-webkit-details-marker { display: none; }
 
 .fragment-group[open] > summary::before {
   transform: rotate(90deg);
@@ -482,14 +636,13 @@ button.media-action:hover:not(:disabled) {
 }
 
 .controls-section {
-  border-top: 1px solid var(--divider);
-  margin-top: 8px;
-  padding-top: 10px;
+  margin-top: 10px;
 }
 
-.language-select {
-  background: transparent;
-  border: 1px solid var(--divider);
+.language-select,
+.menu-select {
+  background: light-dark(#fff, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--macidm-structural-hairline);
   border-radius: var(--macidm-radius);
   color: inherit;
   font: inherit;
@@ -497,6 +650,8 @@ button.media-action:hover:not(:disabled) {
   padding: 2px 6px;
 }
 
+/* Base button = the view's single accent primary action (the bottom
+   「下载本页全部链接」); every other button opts out with its own class. */
 button {
   background: var(--accent);
   border: 0;
@@ -504,28 +659,23 @@ button {
   color: white;
   cursor: pointer;
   font: inherit;
-  font-size: 12px;
+  font-size: 13px;
   padding: 7px 10px;
   width: 100%;
-  transition: filter 0.15s ease;
+  transition: filter var(--motion), background-color var(--motion);
 }
 
 button:hover:not(:disabled) { filter: brightness(1.08); }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
-/* The single primary action follows the App's FlatHoverButtonStyle normal
-   treatment: transparent fill + hairline outline; hover adds a 5% neutral
-   fill and switches the label to the accent color. No blue fills. */
-button.hairline {
-  background: transparent;
-  color: inherit;
-  border: 1px solid var(--macidm-structural-hairline);
+button.primary {
+  height: 32px;
   font-weight: 600;
-  transition: background 0.15s ease, color 0.15s ease;
-}
-button.hairline:hover:not(:disabled) {
-  background: var(--macidm-fill-subtle);
-  color: var(--accent-text);
-  filter: none;
 }
 
 button:disabled { cursor: default; opacity: 0.5; }
+
+@media (prefers-reduced-motion: reduce) {
+  .sniff-spinner,
+  .media-meta .meta-spinner { animation-duration: 2.4s; }
+}

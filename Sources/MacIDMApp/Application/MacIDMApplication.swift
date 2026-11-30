@@ -60,7 +60,7 @@ struct MacIDMApplication: App {
             MainWindowView()
                 .environmentObject(model)
                 .tint(AppTheme.accent)
-                .preferredColorScheme(model.settings.colorScheme.preferredColorScheme)
+                .appThemedWindow(model.settings)
                 // 232 sidebar + 540 task list + 320 detail column, plus
                 // separators. This prevents the three detail actions from
                 // being compressed below their single-line minimum.
@@ -123,10 +123,19 @@ struct MacIDMApplication: App {
             }
 
             CommandMenu(String(localized: "任务")) {
+                // Space keeps pause/resume for controllable selections; an
+                // otherwise inert completed selection opens Quick Look, and a
+                // visible preview closes (product-spec §4.1 "快速查看").
                 Button("暂停 / 继续") {
-                    model.togglePauseResumeSelection()
+                    TaskQuickLookController.shared.handleSpace(model: model)
                 }
                 .keyboardShortcut(.space, modifiers: [])
+                .disabled(model.selectedTaskIDs.isEmpty)
+
+                Button("快速查看") {
+                    TaskQuickLookController.shared.toggle(model: model)
+                }
+                .keyboardShortcut("y")
                 .disabled(model.selectedTaskIDs.isEmpty)
 
                 Button("查看详情") {
@@ -134,6 +143,10 @@ struct MacIDMApplication: App {
                 }
                 .keyboardShortcut("i")
                 .disabled(model.selectedTaskIDs.isEmpty)
+
+                Button("调度器…") {
+                    SchedulerWindowPresenter.shared.show(model: model)
+                }
 
                 Divider()
 
@@ -329,13 +342,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// reference to the current main window as the source of truth and hide
     /// it instead of relying on a post-close scan of `NSApp.windows`.
     private func resolvedMainWindow(from notification: Notification) -> NSWindow? {
-        guard let window = notification.object as? NSWindow, !(window is NSPanel) else {
-            return nil
-        }
-        guard window.identifier?.rawValue == "main" || window.title == "MacIDM" else {
+        guard let window = notification.object as? NSWindow, isMainWindow(window) else {
             return nil
         }
         return window
+    }
+
+    private func isMainWindow(_ window: NSWindow) -> Bool {
+        !(window is NSPanel) && (window.identifier?.rawValue == "main" || window.title == "MacIDM")
     }
 
     private func hideMainWindowToMenuBar(_ window: NSWindow) {
@@ -409,7 +423,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openMainWindowRequested() {
-        if let window = mainWindow ?? NSApp.windows.first(where: { !($0 is NSPanel) }) {
+        if let window = mainWindow ?? NSApp.windows.first(where: isMainWindow) {
             mainWindow = window
             restoreMainWindow(window)
             return

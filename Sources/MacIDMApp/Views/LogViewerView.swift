@@ -10,11 +10,13 @@ struct LogViewerView: View {
     @State private var categoryFilter: CategoryFilter = .all
     @State private var searchText: String = ""
     @State private var showingClearConfirmation = false
-    /// Keeps the view pinned to the newest entry while logs stream in; the
-    /// "jump to bottom" button re-enables it after the user scrolled up to read.
+    /// Keeps the view pinned to the newest entry while logs stream in.
+    /// Turning it on jumps to the newest line; scrolling up or selecting
+    /// text holds streaming updates until the reader returns to the bottom.
     @State private var autoFollow = true
-
-    private static let bottomAnchorID = "log-bottom-anchor"
+    /// Bumped by manual refresh and clear so the text view replaces its
+    /// content even while the reader is scrolled up or has a selection.
+    @State private var refreshCount = 0
 
     private enum LevelFilter: String, CaseIterable, Hashable {
         case all
@@ -59,57 +61,46 @@ struct LogViewerView: View {
     }
 
     var body: some View {
-        ScrollViewReader { proxy in
-            VStack(spacing: 0) {
-                filterBar(proxy: proxy)
-                Divider()
-                logContent
-            }
-            .onAppear {
+        VStack(spacing: 0) {
+            filterBar
+            logContent
+        }
+        .onAppear {
+            refreshLog()
+        }
+        .task {
+            // One refresh loop tied to view lifetime. A Timer publisher
+            // created inside body is discarded and reconnected on every
+            // render, and refreshLog itself re-renders the view.
+            while !Task.isCancelled {
+                try? await Task.sleep(for: .seconds(2))
+                guard !Task.isCancelled else { break }
                 refreshLog()
-                scrollToBottom(proxy: proxy)
-            }
-            .task {
-                // One refresh loop tied to view lifetime. A Timer publisher
-                // created inside body is discarded and reconnected on every
-                // render, and refreshLog itself re-renders the view.
-                while !Task.isCancelled {
-                    try? await Task.sleep(for: .seconds(2))
-                    guard !Task.isCancelled else { break }
-                    refreshLog()
-                    if autoFollow {
-                        scrollToBottom(proxy: proxy)
-                    }
-                }
-            }
-            .alert("清除日志", isPresented: $showingClearConfirmation) {
-                Button("取消", role: .cancel) {}
-                Button("清除", role: .destructive) {
-                    AppLogger.shared.clearLog()
-                    refreshLog()
-                }
-            } message: {
-                Text("此操作将清空所有日志记录，不可撤销。")
             }
         }
-    }
-
-    /// Scrolls after the next layout pass so freshly appended lines are
-    /// already part of the scroll content when the jump happens.
-    private func scrollToBottom(proxy: ScrollViewProxy) {
-        DispatchQueue.main.async {
-            withAnimation(nil) {
-                proxy.scrollTo(Self.bottomAnchorID, anchor: .bottom)
+        .alert("清除日志", isPresented: $showingClearConfirmation) {
+            Button("取消", role: .cancel) {}
+            Button("清除", role: .destructive) {
+                AppLogger.shared.clearLog()
+                refreshCount += 1
+                refreshLog()
             }
+        } message: {
+            Text("此操作将清空所有日志记录，不可撤销。")
         }
     }
 
     // MARK: - Filter bar
 
-    private func filterBar(proxy: ScrollViewProxy) -> some View {
-        HStack(spacing: 8) {
+    /// Compact filter toolbar on the sidebar surface layer, closed by a
+    /// hairline structural edge above the recessed log body (product-spec
+    /// §4.0: bars sit on the sidebar layer, lists on the base layer).
+    private var filterBar: some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
             HStack(spacing: 6) {
                 Text("级别")
+                    .font(AppTheme.Typography.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
                 Picker("", selection: $levelFilter) {
                     ForEach(LevelFilter.allCases, id: \.self) { level in
@@ -118,12 +109,16 @@ struct LogViewerView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(width: 108)
+                .controlSize(.small)
+                .frame(width: 96)
+                .accessibilityLabel(Text("级别"))
                 .pointerCursorOnHover()
             }
 
             HStack(spacing: 6) {
                 Text("分类")
+                    .font(AppTheme.Typography.caption)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
                 Picker("", selection: $categoryFilter) {
                     ForEach(CategoryFilter.allCases, id: \.self) { category in
@@ -132,7 +127,9 @@ struct LogViewerView: View {
                 }
                 .labelsHidden()
                 .pickerStyle(.menu)
-                .frame(width: 96)
+                .controlSize(.small)
+                .frame(width: 92)
+                .accessibilityLabel(Text("分类"))
                 .pointerCursorOnHover()
             }
 
@@ -140,7 +137,8 @@ struct LogViewerView: View {
 
             if !searchText.isEmpty {
                 Text("\(filteredLines.count) 条")
-                    .font(.caption)
+                    .font(AppTheme.Typography.caption)
+                    .monospacedDigit()
                     .foregroundStyle(.secondary)
             }
 
@@ -148,27 +146,23 @@ struct LogViewerView: View {
 
             Toggle("自动跟随", isOn: $autoFollow)
                 .toggleStyle(.checkbox)
+                .controlSize(.small)
+                .font(AppTheme.Typography.caption)
                 .pointerCursorOnHover()
                 // Never let the row squeeze the auto-follow label into a
                 // truncated form: the search field absorbs the width pressure
                 // instead.
                 .fixedSize()
-                .help("日志更新时自动滚动到最新一条")
+                .help("开启时跳到最新一条并随日志更新滚动；向上翻阅或选中文字时暂停更新")
 
             // Icon-only actions: the labeled versions wrapped or truncated
-            // (e.g. the jump-to-bottom and export-log labels) once the sheet
-            // width shrank. Tooltips keep the names discoverable without
-            // stealing horizontal space.
+            // once the window width shrank. Tooltips keep the names
+            // discoverable without stealing horizontal space. There is no
+            // separate jump-to-bottom button: its down arrow read as
+            // "download" and did nothing visible while already following;
+            // turning 「自动跟随」 on jumps to the newest line instead.
             Button {
-                autoFollow = true
-                scrollToBottom(proxy: proxy)
-            } label: {
-                Image(systemName: "arrow.down.to.line")
-                    .frame(minWidth: 18)
-            }
-            .help("到底部：跳转到最新一条日志并恢复自动跟随")
-
-            Button {
+                refreshCount += 1
                 refreshLog()
             } label: {
                 Image(systemName: "arrow.clockwise")
@@ -193,12 +187,21 @@ struct LogViewerView: View {
             .help("清除日志…")
         }
         .buttonStyle(FlatHoverButtonStyle())
-        .padding(.horizontal, 12)
-        .padding(.vertical, 8)
+        .padding(.horizontal, AppTheme.Spacing.md)
+        .padding(.vertical, 6)
+        .background(AppTheme.surfaceSidebar)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(AppTheme.hairline)
+                .frame(height: 1)
+        }
     }
 
-    /// Mirrors the main window's compact search field so filtering reads as
-    /// the same interaction in both task and log lists.
+    /// Mirrors the main window's titlebar search field (same glyph, sizes,
+    /// clear button and plain text field) so filtering reads as the same
+    /// interaction in both task and log lists. Unlike the titlebar, the
+    /// field sits on the tinted sidebar strip, so it keeps a recessed
+    /// base-layer fill to stay findable.
     private var logSearchField: some View {
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass")
@@ -220,10 +223,10 @@ struct LogViewerView: View {
             }
         }
         .padding(.horizontal, 8)
-        .frame(width: 190, height: 28)
+        .frame(width: 200, height: 26)
         .background(
-            Color.primary.opacity(0.05),
-            in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius)
+            AppTheme.surfaceBase,
+            in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
         )
         .help("按关键词过滤日志内容（不区分大小写）")
     }
@@ -233,35 +236,30 @@ struct LogViewerView: View {
     @ViewBuilder
     private var logContent: some View {
         let lines = filteredLines
-        if lines.isEmpty {
-            VStack {
-                Spacer()
-                Text("暂无日志记录")
-                    .foregroundStyle(.secondary)
-                    .font(.callout)
-                Spacer()
+        Group {
+            if lines.isEmpty {
+                EmptyStateView(
+                    title: String(localized: "暂无日志记录"),
+                    systemImage: isFiltering ? "line.3.horizontal.decrease.circle" : "doc.text",
+                    description: isFiltering
+                        ? String(localized: "更改筛选条件或搜索内容")
+                        : String(localized: "新的日志会自动显示在这里")
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                LogTextView(
+                    lines: lines,
+                    revision: "\(levelFilter.rawValue)|\(categoryFilter.rawValue)|\(searchText)|\(refreshCount)",
+                    followsTail: autoFollow
+                )
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            ScrollView {
-                LazyVStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(lines.enumerated()), id: \.offset) { _, line in
-                        Text(line)
-                            .font(.system(.caption, design: .monospaced))
-                            .foregroundStyle(colorForLine(line))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .textSelection(.enabled)
-                            .padding(.horizontal, 8)
-                            .padding(.vertical, 1)
-                    }
-                    Color.clear
-                        .frame(height: 1)
-                        .id(Self.bottomAnchorID)
-                }
-                .padding(.vertical, 4)
-            }
-            .background(LightScrollerConfigurator())
         }
+        .background(AppTheme.surfaceBase)
+    }
+
+    private var isFiltering: Bool {
+        levelFilter != .all || categoryFilter != .all
+            || !searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
     // MARK: - Filtering
@@ -302,13 +300,6 @@ struct LogViewerView: View {
         }
         let category = String(trimmedCategory[trimmedCategory.index(after: categoryBracket)...])
         return (level, category)
-    }
-
-    private func colorForLine(_ line: String) -> Color {
-        if line.contains("[error]") { return AppTheme.danger }
-        if line.contains("[warning]") { return AppTheme.warning }
-        if line.contains("[debug]") { return .secondary }
-        return .primary
     }
 
     // MARK: - Actions

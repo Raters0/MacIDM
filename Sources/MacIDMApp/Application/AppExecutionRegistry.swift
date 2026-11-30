@@ -10,6 +10,7 @@ final class AppExecutionRegistry {
         var control: DownloadControlToken?
         var generation = 0
         var transitionToken: UUID?
+        var requeueAfterPause = false
         var pendingProgress: (generation: Int, progress: DownloadProgress)?
     }
     private var contexts: [UUID: Context] = [:]

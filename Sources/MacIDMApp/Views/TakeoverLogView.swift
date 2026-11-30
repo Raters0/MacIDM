@@ -23,7 +23,7 @@ struct TakeoverLogView: View {
                 Text(
                     "记录浏览器下载接管的判定过程（接受、拒绝、超时、放弃），用于排查接管类问题。最多保留 256 KB。"
                 )
-                .font(.caption)
+                .font(AppTheme.Typography.caption)
                 .foregroundStyle(.secondary)
                 Spacer()
                 Button {
@@ -40,31 +40,41 @@ struct TakeoverLogView: View {
                 }
             }
             .buttonStyle(FlatHoverButtonStyle())
-            .padding(.horizontal, 12)
-            .padding(.vertical, 8)
-
-            Divider()
-
-            if entries.isEmpty {
-                VStack {
-                    Spacer()
-                    Text(logURL == nil ? "接管日志未启用" : "暂无接管记录")
-                        .foregroundStyle(.secondary)
-                        .font(.callout)
-                    Spacer()
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else {
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 0) {
-                        ForEach(entries) { entry in
-                            entryRow(entry)
-                        }
-                    }
-                    .padding(.vertical, 4)
-                }
-                .background(LightScrollerConfigurator())
+            .padding(.horizontal, AppTheme.Spacing.md)
+            .padding(.vertical, 6)
+            // Same toolbar strip as the app log window: sidebar layer with
+            // a hairline structural edge above the base-layer list.
+            .background(AppTheme.surfaceSidebar)
+            .overlay(alignment: .bottom) {
+                Rectangle()
+                    .fill(AppTheme.hairline)
+                    .frame(height: 1)
             }
+
+            Group {
+                if entries.isEmpty {
+                    EmptyStateView(
+                        title: logURL == nil
+                            ? String(localized: "接管日志未启用") : String(localized: "暂无接管记录"),
+                        systemImage: "doc.text",
+                        description: logURL == nil
+                            ? String(localized: "接管判定暂时不会被记录")
+                            : String(localized: "浏览器下载被接管或拒绝时会记录在这里")
+                    )
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 0) {
+                            ForEach(entries) { entry in
+                                entryRow(entry)
+                            }
+                        }
+                        .padding(.vertical, AppTheme.Spacing.xs)
+                    }
+                    .background(LightScrollerConfigurator())
+                }
+            }
+            .background(AppTheme.surfaceBase)
         }
         .onAppear { load() }
     }
@@ -73,6 +83,7 @@ struct TakeoverLogView: View {
         HStack(alignment: .top, spacing: 8) {
             Text(entry.timestamp)
                 .foregroundStyle(.secondary)
+                .monospacedDigit()
             Text(entry.event)
                 .foregroundStyle(color(for: entry.event))
             if let taskID = entry.taskID {
@@ -84,16 +95,16 @@ struct TakeoverLogView: View {
         }
         .font(.system(.caption, design: .monospaced))
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(.horizontal, 8)
-        .padding(.vertical, 1)
+        .padding(.horizontal, AppTheme.Spacing.sm)
+        .padding(.vertical, 2)
     }
 
     private func color(for event: String) -> Color {
         if event.contains("reject") || event.contains("fail") || event.contains("timeout") {
-            return AppTheme.danger
+            return AppTheme.dangerText
         }
         if event.contains("abandon") || event.contains("cancel") {
-            return AppTheme.warning
+            return AppTheme.warningText
         }
         return .primary
     }

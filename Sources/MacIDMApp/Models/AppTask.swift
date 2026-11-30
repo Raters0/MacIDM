@@ -324,6 +324,7 @@ struct AppTask: Codable, Identifiable, Hashable, Sendable {
     /// Owning download queue. nil places the task in the implicit main
     /// queue, which predates user-defined queues and needs no migration.
     var queueID: UUID? = nil
+    var siteCredentialID: UUID? = nil
     /// The parallelism the transfer actually used, recorded at completion.
     /// Engines legitimately finish with fewer connections than configured
     /// (single-connection servers, yt-dlp runs), so the detail panel shows
@@ -489,6 +490,16 @@ struct AppTask: Codable, Identifiable, Hashable, Sendable {
             return usedParallelRequests ?? maximumParallelRequests
         }
         return maximumParallelRequests
+    }
+
+    /// The original web page as a browser-openable URL. Only http(s) page
+    /// URLs qualify: a missing page or a non-web scheme must not turn the
+    /// failure panel's "open original page" action into a media download.
+    var sourcePageURL: URL? {
+        guard let pageURL, let url = URL(string: pageURL),
+            url.scheme == "http" || url.scheme == "https"
+        else { return nil }
+        return url
     }
 
     var redactedSourceURL: String {

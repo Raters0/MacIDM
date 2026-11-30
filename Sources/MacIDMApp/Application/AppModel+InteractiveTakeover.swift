@@ -1,4 +1,5 @@
 import Foundation
+import IDMEngine
 import MacIDMBridge
 
 /// Credentials and the editable draft remain in memory until user confirmation.
@@ -9,7 +10,62 @@ struct PendingInteractiveTakeover {
     let expiresAt: Date
 }
 
+struct PreparedInteractiveTakeover {
+    let draftID: String
+    let request: DownloadRequest
+    let siteCredentialID: UUID?
+    let probedSize: Int64?
+
+    fileprivate init(draftID: String, request: DownloadRequest, siteCredentialID: UUID?, probedSize: Int64?) {
+        self.draftID = draftID
+        self.request = request
+        self.siteCredentialID = siteCredentialID
+        self.probedSize = probedSize
+    }
+}
+
 extension AppModel {
+    func prepareInteractiveTakeover(
+        _ draftID: String, request: DownloadRequest, siteCredentialID: UUID?
+    ) async throws -> PreparedInteractiveTakeover {
+        _ = try validatedInteractiveTakeover(draftID)
+        var probedSize: Int64?
+        if request.sourceKind == .http, request.backend == .native {
+            let suppliedContext = request.requestContext
+            let hasContext =
+                suppliedContext?.cookie != nil || suppliedContext?.referer != nil
+                || suppliedContext?.userAgent != nil
+            let probeRequest = DownloadRequest(
+                url: request.url,
+                // The HTTP probe writes no file. Category routing can create the actual destination later.
+                destination: FileManager.default.temporaryDirectory.appendingPathComponent("macidm-takeover-probe"),
+                maximumParallelRequests: request.maximumParallelRequests,
+                requestContext: downloadRequestContext(
+                    for: request.url, siteCredentialID: siteCredentialID, existing: hasContext ? suppliedContext : nil
+                )
+            )
+            do {
+                probedSize = try await browserProbe(probeRequest).size
+            } catch {
+                _ = try validatedInteractiveTakeover(draftID)
+                let detail: String
+                if case IDMError.httpStatus(let status) = error {
+                    detail = "HTTP \(status)"
+                } else {
+                    detail = "Resource probe failed"
+                }
+                takeoverLog?.append(event: "probeRejected", taskID: nil, detail: detail)
+                cancelInteractiveTakeoverDraft(draftID)
+                throw BrowserTakeoverError.resourceUnavailable
+            }
+        }
+        // Chrome may have abandoned the paused download during the probe.
+        _ = try validatedInteractiveTakeover(draftID)
+        return PreparedInteractiveTakeover(
+            draftID: draftID, request: request, siteCredentialID: siteCredentialID, probedSize: probedSize
+        )
+    }
+
     func validatedInteractiveTakeover(_ key: String) throws -> PendingInteractiveTakeover {
         guard let pending = pendingInteractiveTakeovers[key], pending.expiresAt > Date(),
             let browserID = pending.request.payload["browserDownloadId"]?.intValue,

@@ -100,8 +100,7 @@
     }
     if (message?.type === "macidm.scanMedia" || message?.type === "macidm.getMediaCandidates") {
       scanDOMFull();
-      sendResponse({ ok: true, ...snapshot() });
-      return false;
+      return replyWithSnapshot(sendResponse);
     }
     if (message?.type === "macidm.probeMediaMeta") {
       // 页面上下文探针：popup（扩展源）的 <video preload=metadata> 会被抖音
@@ -130,8 +129,7 @@
             ? message.candidate.confidence
             : "headers",
       });
-      sendResponse({ ok: true, ...snapshot() });
-      return false;
+      return replyWithSnapshot(sendResponse);
     }
     if (message?.type === "macidm.getYouTubeQualities") {
       // Page-first resolution path for the Popup/coordinator: reads the
@@ -643,13 +641,84 @@
     notifyTimer = window.setTimeout(() => {
       notifyTimer = undefined;
       const value = JSON.stringify(snapshot());
+      const parsed = JSON.parse(value);
+      if (holdForPageUI(parsed)) return;
       if (!force && value === lastNotification) return;
       lastNotification = value;
-      const parsed = JSON.parse(value);
       sendRuntimeMessage({ type: "media.candidatesUpdated", ...parsed });
       globalThis.MacIDMOverlay?.syncCandidates(parsed);
     }, 120);
   }
+
+  // On-demand page UI (chrome-extension-spec §4/§5.5): the overlay and the
+  // active locale catalog are injected the first time this frame has a
+  // candidate to show. Synthesized row names are localized when the snapshot
+  // is built, so the first non-empty publication waits (bounded) for the
+  // catalog instead of publishing raw message keys; a frame without
+  // candidates never loads the UI.
+  const PAGE_UI_HOLD_MS = 1_500;
+  let pageUIHoldStartedAt = 0;
+  let pageUIHoldTimer;
+
+  function pageUILoader() {
+    return globalThis.MacIDMPageUILoader ?? null;
+  }
+
+  function pageUINeeded(currentSnapshot) {
+    const loader = pageUILoader();
+    return Boolean(loader)
+      && !loader.isSettled()
+      && Array.isArray(currentSnapshot?.candidates)
+      && currentSnapshot.candidates.length > 0;
+  }
+
+  function holdForPageUI(currentSnapshot) {
+    if (!pageUINeeded(currentSnapshot)) {
+      pageUIHoldStartedAt = 0;
+      return false;
+    }
+    const loader = pageUILoader();
+    const now = Date.now();
+    if (loader.state() === "idle") {
+      pageUIHoldStartedAt = now;
+      loader.ensure();
+    } else if (pageUIHoldStartedAt === 0) {
+      pageUIHoldStartedAt = now;
+    }
+    const remaining = PAGE_UI_HOLD_MS - (now - pageUIHoldStartedAt);
+    if (remaining <= 0) return false;
+    // Publish anyway once the bound elapses; completion republishes sooner.
+    if (pageUIHoldTimer == null) {
+      pageUIHoldTimer = window.setTimeout(() => {
+        pageUIHoldTimer = undefined;
+        scheduleNotification(true);
+      }, remaining);
+    }
+    return true;
+  }
+
+  // Direct snapshot replies (Popup scan, header-confirmed candidates) follow
+  // the same bounded wait so they never carry raw message keys either.
+  function replyWithSnapshot(sendResponse) {
+    const current = snapshot();
+    if (!pageUINeeded(current)) {
+      sendResponse({ ok: true, ...current });
+      return false;
+    }
+    let answered = false;
+    const answer = () => {
+      if (answered) return;
+      answered = true;
+      sendResponse({ ok: true, ...snapshot() });
+    };
+    Promise.resolve(pageUILoader().ensure()).then(answer, answer);
+    window.setTimeout(answer, PAGE_UI_HOLD_MS);
+    return true;
+  }
+
+  pageUILoader()?.onSettled?.(() => scheduleNotification(true));
+  // A catalog arriving or a language switch re-localizes synthesized names.
+  globalThis.MacIDMI18n?.onChange?.(() => scheduleNotification(true));
 
   function sendRuntimeMessage(message) {
     if (runtimeMessageUnavailable) return;
@@ -736,7 +805,15 @@
       addCandidate(candidate);
     }
     const title = String(confirmedPageTitle ?? "").slice(0, 300);
-    const observed = Array.from(candidates.values()).slice(0, maxCandidates);
+    // The MSE row name is localized when the candidate is stored, which can
+    // precede the on-demand catalog (or a language switch); re-localize it
+    // at publish time.
+    const mseName = globalThis.MacIDMI18n?.t?.("media.msePlayer");
+    const observed = Array.from(candidates.values()).slice(0, maxCandidates).map((candidate) =>
+      candidate?.displayURL === "mse:" && mseName && mseName !== "media.msePlayer"
+        && candidate.displayName !== mseName
+        ? { ...candidate, displayName: mseName }
+        : candidate);
     const governed = globalThis.MacIDMSniffGovernance
       ? globalThis.MacIDMSniffGovernance.applySniffGovernance(observed, governanceSettings)
       : { candidates: observed, filteredSummary: { diagnosticAudio: 0, streamSegments: 0, smallResources: 0 } };

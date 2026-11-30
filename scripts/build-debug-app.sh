@@ -72,6 +72,33 @@ else
   echo "[build-debug-app] yt-dlp unavailable; bundling skipped" >&2
 fi
 
+# Brand accent (product-spec §4.0): the task table's selected rows and other
+# system controls follow the app's accent color, which macOS only takes from
+# a compiled asset catalog named by NSAccentColorName. Compiling it needs
+# Xcode's actool; without it the build keeps the system accent and goes on,
+# so a Command Line Tools-only machine can still build and install.
+rm -f "$contents_directory/Resources/Assets.car"
+accent_color_compiled=false
+if actool_path="$(xcrun --find actool 2>/dev/null)" && [ -n "$actool_path" ]; then
+  asset_work_directory="$(mktemp -d "${TMPDIR:-/tmp}/macidm-assets.XXXXXX")"
+  if "$actool_path" "$repository_root/Resources/AccentColor.xcassets" \
+    --compile "$asset_work_directory" \
+    --platform macosx \
+    --minimum-deployment-target 13.0 \
+    --accent-color AccentColor \
+    --output-partial-info-plist "$asset_work_directory/partial-info.plist" \
+    >/dev/null 2>&1 && [ -f "$asset_work_directory/Assets.car" ]; then
+    cp "$asset_work_directory/Assets.car" "$contents_directory/Resources/Assets.car"
+    accent_color_compiled=true
+    echo "[build-debug-app] compiled brand accent color" >&2
+  else
+    echo "[build-debug-app] warning: actool failed; keeping the system accent color" >&2
+  fi
+  rm -rf "$asset_work_directory"
+else
+  echo "[build-debug-app] actool unavailable (needs Xcode); keeping the system accent color" >&2
+fi
+
 info_plist="$contents_directory/Info.plist"
 {
   /usr/libexec/PlistBuddy -c "Clear dict" "$info_plist" 2>/dev/null || true
@@ -86,14 +113,17 @@ info_plist="$contents_directory/Info.plist"
   /usr/libexec/PlistBuddy -c "Add :CFBundleInfoDictionaryVersion string 6.0" "$info_plist"
   /usr/libexec/PlistBuddy -c "Add :CFBundleName string MacIDM" "$info_plist"
   /usr/libexec/PlistBuddy -c "Add :CFBundlePackageType string APPL" "$info_plist"
-  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.4" "$info_plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0.5" "$info_plist"
   # Sparkle compares its appcast's sparkle:version against the host
   # bundle's CFBundleVersion, so both must carry the same marketing
   # version (the appcast is generated from the same value).
-  /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1.0.4" "$info_plist"
+  /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1.0.5" "$info_plist"
   /usr/libexec/PlistBuddy -c "Add :LSMinimumSystemVersion string 13.0" "$info_plist"
   /usr/libexec/PlistBuddy -c "Add :NSHighResolutionCapable bool true" "$info_plist"
   /usr/libexec/PlistBuddy -c "Add :NSPrincipalClass string NSApplication" "$info_plist"
+  if [ "$accent_color_compiled" = true ]; then
+    /usr/libexec/PlistBuddy -c "Add :NSAccentColorName string AccentColor" "$info_plist"
+  fi
   # Inject build timestamp so the app can display the build date in Settings,
   # letting users verify they are running the latest build.
   build_date="$(date '+%Y-%m-%d %H:%M:%S')"

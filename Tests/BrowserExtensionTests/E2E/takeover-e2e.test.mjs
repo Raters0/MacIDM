@@ -79,6 +79,55 @@ async function assertDownloadGone(urlPart, { timeout = 15_000 } = {}) {
   assert.ok(gone);
 }
 
+async function clickFixtureLink(modifiers, action) {
+  const page = await harness.triggerPageOnly("/modifier-page.html");
+  try {
+    const { client, sessionIdByTarget } = harness.session;
+    const sessionID = await waitFor(() => sessionIdByTarget.get(page.targetId), {
+      description: "fixture page to attach",
+    });
+    const point = await waitFor(async () => {
+      const { result } = await client.send("Runtime.evaluate", {
+        expression: `(() => {
+          const link = document.getElementById('file');
+          if (!link || document.readyState !== 'complete') return null;
+          const box = link.getBoundingClientRect();
+          return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+        })()`,
+        returnByValue: true,
+      }, sessionID);
+      return result.value;
+    }, { description: "modifier fixture to load" });
+    for (const type of ["mousePressed", "mouseReleased"]) {
+      await client.send("Input.dispatchMouseEvent", {
+        ...point, type, modifiers, button: "left", clickCount: 1,
+      }, sessionID);
+    }
+    await action();
+  } finally {
+    await page.close();
+  }
+}
+
+e2e("Option click stays in Chrome even with takeover-all enabled", {}, async () => {
+  await harness.resetForTest({ settings: { takeoverAllDownloads: true } });
+  await clickFixtureLink(1, async () => {
+    await assertDownloadCompleted(TAKEOVER_FILE);
+    await assertNoTakeoverTraffic({ quietMs: 750 });
+  });
+});
+
+e2e("Shift Command click requests App confirmation without a Chrome download", {}, async () => {
+  await harness.resetForTest({ settings: { takeoverEnabled: false } });
+  harness.setBehaviorRules({ "download.enqueue": { mode: "accepted" } });
+  await clickFixtureLink(8 | 4, async () => {
+    const entry = await harness.waitForMessage("download.enqueue");
+    assert.equal(entry.request.payload.url, harness.originURL(TAKEOVER_FILE));
+    assert.equal(entry.request.payload.interactive, true);
+    assert.equal((await harness.downloadsSnapshot()).length, 0);
+  });
+});
+
 // §10.2 cases 3 (plain GET) + 12 (duplicate events → one task); case 1 (host
 // online) is a side effect of the full round trip.
 e2e("plain GET download is taken over exactly once", {}, async () => {

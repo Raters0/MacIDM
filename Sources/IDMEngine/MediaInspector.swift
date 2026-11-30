@@ -12,6 +12,10 @@ public struct MediaVariant: Sendable {
     public let estimatedSize: Int64?
     public let fileExtension: String?
     public let duration: Double?
+    public let frameRate: Double?
+    /// Number of media segments the variant downloads (HLS EXTINF count /
+    /// DASH video+audio segment count). nil when the source does not expose it.
+    public let segmentCount: Int?
 
     public init(
         url: URL,
@@ -24,7 +28,9 @@ public struct MediaVariant: Sendable {
         pairCID: String? = nil,
         estimatedSize: Int64? = nil,
         fileExtension: String? = nil,
-        duration: Double? = nil
+        duration: Double? = nil,
+        frameRate: Double? = nil,
+        segmentCount: Int? = nil
     ) {
         self.url = url
         self.label = label
@@ -37,6 +43,8 @@ public struct MediaVariant: Sendable {
         self.estimatedSize = estimatedSize
         self.fileExtension = fileExtension
         self.duration = duration
+        self.frameRate = frameRate
+        self.segmentCount = segmentCount
     }
 
     /// Unified size estimate: bandwidth (bit/s) × duration (seconds) / 8.
@@ -170,14 +178,15 @@ public struct HLSMediaInspector: MediaInspecting {
                 // The master playlist itself carries no duration: fetch the sub-playlist
                 // once more for the highest-bandwidth variant to get the total duration,
                 // which all variants share for the bandwidth × duration / 8 estimate;
-                // failures degrade silently.
+                // failures degrade silently. Only the probed rendition has a known segment count.
                 let highestBandwidthVariant = master.variants.max { $0.bandwidth < $1.bandwidth }
-                let sharedDuration = await subPlaylistDuration(
+                let sharedMetadata = await subPlaylistMetadata(
                     for: highestBandwidthVariant?.url,
                     requestContext: requestContext
                 )
                 let variants = sortedVariants.map { variant in
-                    MediaVariant(
+                    let audioURL = HLSAudioRendition.resolve(variant: variant, in: master)?.url
+                    return MediaVariant(
                         url: variant.url,
                         label: label(for: variant),
                         bandwidth: variant.bandwidth,
@@ -187,12 +196,15 @@ public struct HLSMediaInspector: MediaInspecting {
                         // Separate-audio master (X/Twitter style): expose the
                         // EXT-X-MEDIA rendition so the submission carries
                         // pairAudioUrl and the executor muxes both tracks.
-                        pairAudioURL: HLSAudioRendition.resolve(variant: variant, in: master)?.url,
+                        pairAudioURL: audioURL,
                         estimatedSize: MediaVariant.estimatedSize(
                             bandwidth: variant.bandwidth > 0 ? variant.bandwidth : nil,
-                            duration: sharedDuration
+                            duration: sharedMetadata?.duration
                         ),
-                        duration: sharedDuration
+                        duration: sharedMetadata?.duration,
+                        frameRate: variant.frameRate,
+                        segmentCount: variant.url == highestBandwidthVariant?.url && audioURL == nil
+                            ? sharedMetadata?.segmentCount : nil
                     )
                 }
                 return MediaInspection(mediaKind: .hls, variants: Array(variants))
@@ -205,13 +217,14 @@ public struct HLSMediaInspector: MediaInspecting {
                     mediaKind: .hls,
                     variants: [
                         MediaVariant(
-                            url: response.finalURL,
+                            url: requestContext?.authorization == nil ? response.finalURL : url,
                             label: "自动（单画质流，无多画质可选）",
                             bandwidth: nil,
                             width: nil,
                             height: nil,
                             codecs: nil,
-                            duration: totalDuration > 0 ? totalDuration : nil
+                            duration: totalDuration > 0 ? totalDuration : nil,
+                            segmentCount: media.segments.count
                         )
                     ]
                 )
@@ -223,14 +236,14 @@ public struct HLSMediaInspector: MediaInspecting {
         }
     }
 
-    /// Fetches the sub-playlist and computes the total duration (sum of EXTINF), with a
-    /// timeout; any failure returns nil.
-    private func subPlaylistDuration(
+    /// Fetches the sub-playlist and computes the total duration (sum of EXTINF)
+    /// and segment count, with a timeout; any failure returns nil.
+    private func subPlaylistMetadata(
         for url: URL?,
         requestContext: DownloadRequestContext?
-    ) async -> Double? {
+    ) async -> (duration: Double, segmentCount: Int)? {
         guard let url else { return nil }
-        return await withTaskGroup(of: Double?.self) { group in
+        return await withTaskGroup(of: (duration: Double, segmentCount: Int)?.self) { group in
             group.addTask {
                 do {
                     let response = try await self.client.fetch(
@@ -245,7 +258,8 @@ public struct HLSMediaInspector: MediaInspecting {
                         media.isVideoOnDemand
                     else { return nil }
                     let total = media.segments.map(\.duration).reduce(0, +)
-                    return total > 0 ? total : nil
+                    guard total > 0 else { return nil }
+                    return (total, media.segments.count)
                 } catch {
                     return nil
                 }
@@ -264,6 +278,7 @@ public struct HLSMediaInspector: MediaInspecting {
         let label = MediaVariantLabel.format(
             width: variant.width,
             height: variant.height,
+            fps: variant.frameRate,
             codecs: variant.codecs,
             bandwidth: variant.bandwidth > 0 ? variant.bandwidth : nil
         )
@@ -313,11 +328,12 @@ public struct DASHMediaInspector: MediaInspecting {
             // variant's bandwidth field keeps the selected top Representation's bandwidth so
             // the short-label semantics stay unpolluted by the total.
             let mergedBandwidth = Self.mergedBandwidth(video: video, audio: audio)
+            let mergedSegmentCount = (video?.segments.count ?? 0) + (audio?.segments.count ?? 0)
             return MediaInspection(
                 mediaKind: .dash,
                 variants: [
                     MediaVariant(
-                        url: response.finalURL,
+                        url: requestContext?.authorization == nil ? response.finalURL : url,
                         label: label,
                         bandwidth: selected.bandwidth > 0 ? selected.bandwidth : nil,
                         width: video?.width,
@@ -329,7 +345,9 @@ public struct DASHMediaInspector: MediaInspecting {
                             bandwidth: mergedBandwidth,
                             duration: manifest.duration
                         ),
-                        duration: manifest.duration
+                        duration: manifest.duration,
+                        frameRate: video?.frameRate,
+                        segmentCount: mergedSegmentCount > 0 ? mergedSegmentCount : nil
                     )
                 ]
             )
@@ -363,6 +381,7 @@ public struct DASHMediaInspector: MediaInspecting {
         let detail = MediaVariantLabel.format(
             width: video?.width,
             height: video?.height,
+            fps: video?.frameRate,
             codecs: video?.codecs,
             bandwidth: (video?.bandwidth ?? 0) > 0 ? video?.bandwidth : nil
         )

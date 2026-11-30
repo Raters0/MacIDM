@@ -19,6 +19,7 @@ final class AppSettings: ObservableObject {
         static let speedLimitKBps = "speedLimitKBps"
         static let notificationSoundsEnabled = "notificationSoundsEnabled"
         static let autoStartDownloads = "autoStartDownloads"
+        static let preventSleepDuringTransfers = "preventSleepDuringTransfers"
         static let organizeByCategory = "organizeByCategory"
         static let hiddenTableColumns = "hiddenTableColumns"
         static let categoryPaths = "categoryPaths"
@@ -38,6 +39,9 @@ final class AppSettings: ObservableObject {
         static let completionAction = "completionAction"
         static let rememberSiteSessions = "rememberSiteSessions"
         static let languagePreference = "languagePreference"
+        static let preferredVideoHeight = "preferredVideoHeight"
+        static let useRichTaskRows = "useRichTaskRows"
+        static let mainQueuePaused = "mainQueuePaused"
     }
 
     private let defaults: UserDefaults
@@ -70,7 +74,10 @@ final class AppSettings: ObservableObject {
     }
 
     @Published var colorScheme: AppColorScheme {
-        didSet { defaults.set(colorScheme.rawValue, forKey: Key.colorScheme) }
+        didSet {
+            defaults.set(colorScheme.rawValue, forKey: Key.colorScheme)
+            AppAppearance.apply(colorScheme)
+        }
     }
 
     @Published var clipboardAutoDetect: Bool {
@@ -129,6 +136,15 @@ final class AppSettings: ObservableObject {
 
     @Published var autoStartDownloads: Bool {
         didSet { defaults.set(autoStartDownloads, forKey: Key.autoStartDownloads) }
+    }
+
+    /// Blocks idle system sleep (never display sleep) while an App-owned task
+    /// is active (technical-spec §3.5). Default on; turning it off releases a
+    /// held assertion immediately.
+    @Published var preventSleepDuringTransfers: Bool {
+        didSet {
+            defaults.set(preventSleepDuringTransfers, forKey: Key.preventSleepDuringTransfers)
+        }
     }
 
     /// When enabled, new downloads are placed below an ASCII category
@@ -250,6 +266,30 @@ final class AppSettings: ObservableObject {
         didSet { defaults.set(languagePreference.rawValue, forKey: Key.languagePreference) }
     }
 
+    /// Remembered quality choice (vertical resolution). nil means no
+    /// preference: the confirmation window keeps its default selection and
+    /// every pick applies to that download only.
+    @Published var preferredVideoHeight: Int? {
+        didSet {
+            if let preferredVideoHeight, preferredVideoHeight > 0 {
+                defaults.set(preferredVideoHeight, forKey: Key.preferredVideoHeight)
+            } else {
+                defaults.removeObject(forKey: Key.preferredVideoHeight)
+            }
+        }
+    }
+
+    /// Optional rich task rows (cover badge, format/size chips, inline
+    /// pause/cancel/more buttons). Off by default so the standard table
+    /// remains the primary view.
+    @Published var useRichTaskRows: Bool {
+        didSet { defaults.set(useRichTaskRows, forKey: Key.useRichTaskRows) }
+    }
+
+    @Published var mainQueuePaused: Bool {
+        didSet { defaults.set(mainQueuePaused, forKey: Key.mainQueuePaused) }
+    }
+
     /// Validated engine-facing configuration, or nil when the current
     /// fields do not form a usable proxy (invalid host/port).
     var proxyConfiguration: ProxyConfiguration? {
@@ -316,6 +356,9 @@ final class AppSettings: ObservableObject {
         autoStartDownloads =
             defaults.object(forKey: Key.autoStartDownloads) == nil
             ? true : defaults.bool(forKey: Key.autoStartDownloads)
+        preventSleepDuringTransfers =
+            defaults.object(forKey: Key.preventSleepDuringTransfers) == nil
+            ? true : defaults.bool(forKey: Key.preventSleepDuringTransfers)
         organizeByCategory = defaults.bool(forKey: Key.organizeByCategory)
         hiddenTableColumns = defaults.stringArray(forKey: Key.hiddenTableColumns) ?? []
         categoryPaths =
@@ -351,6 +394,10 @@ final class AppSettings: ObservableObject {
         languagePreference =
             defaults.string(forKey: Key.languagePreference).flatMap(AppLanguage.init(rawValue:))
             ?? .system
+        let storedHeight = defaults.object(forKey: Key.preferredVideoHeight) as? Int
+        preferredVideoHeight = storedHeight.flatMap { $0 > 0 ? $0 : nil }
+        useRichTaskRows = defaults.bool(forKey: Key.useRichTaskRows)
+        mainQueuePaused = defaults.bool(forKey: Key.mainQueuePaused)
     }
 }
 

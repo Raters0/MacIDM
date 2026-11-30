@@ -62,17 +62,62 @@ public enum BridgeLaunchIntent {
         try? FileManager.default.removeItem(at: markerURL(in: directory))
     }
 
+    /// 描述连接 App 失败时 Host 是否允许拉起 App 以及是否应后台启动。
+    public struct LaunchDecision: Equatable, Sendable {
+        public let shouldLaunch: Bool
+        public let launchInBackground: Bool
+
+        public init(shouldLaunch: Bool, launchInBackground: Bool) {
+            self.shouldLaunch = shouldLaunch
+            self.launchInBackground = launchInBackground
+        }
+    }
+
     /// Host-side launch decision, isolated as a pure function for testing.
     /// - No marker: preserve the original cold-start behavior (relaunch).
     /// - Marker + background request: suppress — the user quit on purpose.
-    /// - Marker + user-initiated request: relaunch; the caller clears the
-    ///   marker because the user explicitly asked to wake the App.
+    /// - Marker + user-initiated request: relaunch; the App clears the marker on startup.
     public static func shouldRelaunchApp(
         quitIntentPresent: Bool,
         requestUserInitiated: Bool
     ) -> Bool {
         guard quitIntentPresent else { return true }
         return requestUserInitiated
+    }
+
+    /// 结合连接错误类型、宿主替换状态与请求类别决定是否可以执行 `open`。
+    /// - 若宿主二进制已被替换、或失败原因不是 `connectionFailed`（说明 App 已在监听但握手被拒），
+    ///   绝不能再去 `open` App；
+    /// - `download.abandon` 在 App 未运行时无需拉起；
+    /// - 非用户主动的冷启动（如 `ping`）使用后台模式（`-g`），避免弹出主界面。
+    public static func launchDecision(
+        for request: MessageRequest,
+        quitIntentPresent: Bool,
+        connectionError: BridgeError,
+        executableReplaced: Bool
+    ) -> LaunchDecision {
+        guard !executableReplaced else {
+            return LaunchDecision(shouldLaunch: false, launchInBackground: false)
+        }
+        guard connectionError == .connectionFailed else {
+            return LaunchDecision(shouldLaunch: false, launchInBackground: false)
+        }
+        guard request.type != "download.abandon" else {
+            return LaunchDecision(shouldLaunch: false, launchInBackground: false)
+        }
+        let userInitiated = isUserInitiatedRequest(request)
+        guard
+            shouldRelaunchApp(
+                quitIntentPresent: quitIntentPresent,
+                requestUserInitiated: userInitiated
+            )
+        else {
+            return LaunchDecision(shouldLaunch: false, launchInBackground: false)
+        }
+        return LaunchDecision(
+            shouldLaunch: true,
+            launchInBackground: !userInitiated
+        )
     }
 
     /// Classifies a bridge request as an explicit user action (may wake a

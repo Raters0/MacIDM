@@ -57,7 +57,8 @@ final class MonitorHTTPServer: @unchecked Sendable {
             filename: String?,
             directory: String?,
             start: Bool?,
-            parallel: Int?
+            parallel: Int?,
+            siteCredentialID: String?
         )
         case pauseTask(id: String)
         case resumeTask(id: String)
@@ -397,7 +398,9 @@ final class MonitorHTTPServer: @unchecked Sendable {
                 filename: payload.string("filename"),
                 directory: payload.string("directory"),
                 start: payload.bool("start"),
-                parallel: payload.int("parallel")
+                parallel: payload.int("parallel"),
+                siteCredentialID: payload.dictionary["siteCredentialID"] == nil
+                    ? nil : (payload.string("siteCredentialID") ?? "")
             )
         case ("POST", "tasks"):
             guard segments.count == 3, let action = segments.last else { return nil }

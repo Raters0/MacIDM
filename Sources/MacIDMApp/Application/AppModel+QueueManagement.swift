@@ -35,14 +35,14 @@ extension AppModel {
     }
 
     /// Deletes a queue and returns its tasks to the implicit main queue.
-    /// Running tasks keep running; their remaining siblings simply fall
-    /// back under the global concurrency cap.
+    /// Running tasks fall back under the main queue's limits and pause state.
     func deleteQueue(_ id: UUID) {
         guard queues.contains(where: { $0.id == id }) else { return }
         queues.removeAll { $0.id == id }
         for index in tasks.indices where tasks[index].queueID == id {
             tasks[index].queueID = nil
         }
+        pauseActiveMainQueueTasksIfNeeded()
         if case .queue(let selected) = sidebarFilter, selected == id {
             sidebarFilter = .all
         }
@@ -55,11 +55,34 @@ extension AppModel {
         guard let index = tasks.firstIndex(where: { $0.id == taskID }) else { return }
         guard tasks[index].queueID != queueID else { return }
         tasks[index].queueID = queueID
+        if queueID == nil, settings.mainQueuePaused {
+            pauseForMainQueue(tasks[index])
+        }
         tryPersistOrPresentError()
         scheduleQueuedTasks()
     }
 
     // MARK: - Queue pause / resume
+
+    func setMainQueuePaused(_ paused: Bool) {
+        guard settings.mainQueuePaused != paused else { return }
+        settings.mainQueuePaused = paused
+        pauseActiveMainQueueTasksIfNeeded()
+        scheduleQueuedTasks()
+    }
+
+    private func pauseActiveMainQueueTasksIfNeeded() {
+        guard settings.mainQueuePaused else { return }
+        for task in tasks(inQueue: nil) {
+            pauseForMainQueue(task)
+        }
+    }
+
+    private func pauseForMainQueue(_ task: AppTask) {
+        guard [.probing, .running, .verifying].contains(task.status), !task.isCLIManaged else { return }
+        executions[task.id].requeueAfterPause = true
+        pause(task.id)
+    }
 
     func pauseQueue(_ id: UUID) {
         guard let index = queues.firstIndex(where: { $0.id == id }), !queues[index].isPaused

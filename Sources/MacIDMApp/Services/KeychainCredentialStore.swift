@@ -33,14 +33,25 @@ struct KeychainCredentialStore: Sendable {
             serviceName: "MacIDM Semantic Title",
             itemLabel: String(localized: "MacIDM 语义判断服务 KEY")
         )
+        static let siteLogin = KeychainCredentialStore(
+            serviceName: "MacIDM Site Login",
+            itemLabel: String(localized: "MacIDM 站点账号"),
+            itemClass: kSecClassGenericPassword as String
+        )
     }
 
     private let serviceName: String
     private let itemLabel: String
+    private let itemClass: String
 
-    init(serviceName: String = KeychainCredentialStore.service, itemLabel: String = "MacIDM 代理凭据") {
+    init(
+        serviceName: String = KeychainCredentialStore.service,
+        itemLabel: String = "MacIDM 代理凭据",
+        itemClass: String = kSecClassInternetPassword as String
+    ) {
         self.serviceName = serviceName
         self.itemLabel = itemLabel
+        self.itemClass = itemClass
     }
 
     /// Mark the window around every access: a freshly built bundle's code
@@ -57,7 +68,7 @@ struct KeychainCredentialStore: Sendable {
     func save(username: String, password: String) throws {
         guard !username.isEmpty else { throw KeychainError.unhandled(status: errSecParam) }
         let base: [String: Any] = [
-            kSecClass as String: kSecClassInternetPassword,
+            kSecClass as String: itemClass,
             kSecAttrService as String: serviceName,
             kSecAttrAccount as String: username,
         ]
@@ -88,8 +99,14 @@ struct KeychainCredentialStore: Sendable {
     /// Loads the password for `username`, or nil when no item exists.
     func loadPassword(username: String) -> String? {
         guard !username.isEmpty else { return nil }
+        return loadPassword(username: username, itemClass: itemClass)
+            ?? (itemClass == kSecClassGenericPassword as String
+                ? loadPassword(username: username, itemClass: kSecClassInternetPassword as String) : nil)
+    }
+
+    private func loadPassword(username: String, itemClass: String) -> String? {
         let query: [String: Any] = [
-            kSecClass as String: kSecClassInternetPassword,
+            kSecClass as String: itemClass,
             kSecAttrService as String: serviceName,
             kSecAttrAccount as String: username,
             kSecReturnData as String: true,
@@ -105,8 +122,15 @@ struct KeychainCredentialStore: Sendable {
 
     func delete(username: String) {
         guard !username.isEmpty else { return }
+        delete(username: username, itemClass: itemClass)
+        if itemClass == kSecClassGenericPassword as String {
+            delete(username: username, itemClass: kSecClassInternetPassword as String)
+        }
+    }
+
+    private func delete(username: String, itemClass: String) {
         let query: [String: Any] = [
-            kSecClass as String: kSecClassInternetPassword,
+            kSecClass as String: itemClass,
             kSecAttrService as String: serviceName,
             kSecAttrAccount as String: username,
         ]

@@ -11,11 +11,13 @@ extension AppModel {
         var globalSlots = max(0, settings.simultaneousDownloads - activeCount)
         guard globalSlots > 0 else { return }
         let queued = tasks.filter { $0.status == .queued && !$0.isCLIManaged }
-        globalSlots -= startQueued(
-            queued.filter { $0.queueID == nil },
-            limit: globalSlots,
-            orderMode: .priority
-        )
+        if !settings.mainQueuePaused {
+            globalSlots -= startQueued(
+                queued.filter { $0.queueID == nil },
+                limit: globalSlots,
+                orderMode: .priority
+            )
+        }
         for queue in queues.sorted(by: { $0.createdAt < $1.createdAt }) where !queue.isPaused {
             guard globalSlots > 0 else { break }
             let activeInQueue = tasks.count {
@@ -60,6 +62,23 @@ extension AppModel {
         return started
     }
 
+    func downloadRequestContext(
+        for url: URL, siteCredentialID: UUID?, existing: DownloadRequestContext?
+    ) -> DownloadRequestContext {
+        // An explicit browser context takes precedence over a remembered session.
+        let context: DownloadRequestContext?
+        if let existing {
+            context = existing
+        } else if let stored = sessionStore.lookup(url: url),
+            let cookie = sessionStore.cookieHeader(for: stored)
+        {
+            context = DownloadRequestContext(cookie: cookie, userAgent: stored.userAgent)
+        } else {
+            context = nil
+        }
+        return siteCredentialStore.requestContext(for: url, credentialID: siteCredentialID, existing: context)
+    }
+
     func start(_ id: UUID) {
         guard executions[id].task == nil, !pendingRemovals.contains(id), let record = task(with: id),
             record.status == .queued,
@@ -87,28 +106,9 @@ extension AppModel {
             tryPersistOrPresentError()
             return
         }
-        // Fall back to a persisted site session when the task carries no
-        // fresh browser context — this is what lets manually-added URLs
-        // reuse a login state captured by an earlier extension download
-        // (or pasted by hand). YouTube downloads merge it with
-        // --cookies-from-browser chrome inside yt-dlp.
-        let effectiveContext: DownloadRequestContext?
-        if let contextRecord {
-            effectiveContext = contextRecord.value
-        } else if let stored = sessionStore.lookup(url: url),
-            let cookie = sessionStore.cookieHeader(for: stored)
-        {
-            // A session whose credential is gone (never migrated, Keychain
-            // refused it) must fall through to no-session rather than to an
-            // empty Cookie header that reads as "logged in".
-            effectiveContext = DownloadRequestContext(
-                cookie: cookie,
-                referer: nil,
-                userAgent: stored.userAgent
-            )
-        } else {
-            effectiveContext = nil
-        }
+        let authenticatedContext = downloadRequestContext(
+            for: url, siteCredentialID: record.siteCredentialID, existing: contextRecord?.value
+        )
         let request = DownloadRequest(
             url: url,
             destination: record.sourceKind == .hls
@@ -118,7 +118,7 @@ extension AppModel {
             maximumParallelRequests: record.maximumParallelRequests,
             expectedSHA256: record.sourceKind == .hls ? nil : record.expectedSHA256,
             taskID: record.id,
-            requestContext: effectiveContext,
+            requestContext: authenticatedContext,
             rateLimiter: rateLimiter(for: record),
             pairAudioURL: transientPairAudioURLs[id],
             pairCID: transientPairCIDs[id],
@@ -655,6 +655,7 @@ extension AppModel {
                 ? Double(result.byteCount) / activeSeconds
                 : (duration > 0 ? Double(result.byteCount) / duration : nil)
         }
+        applyProvenanceMetadata(id, destination: result.destination)
         // Unified dual-channel path (technical-spec §3.1.7): the ordinary log
         // records only structured fields such as the task ID and byte counts;
         // the title-derived filename stays in the private log only.
@@ -695,6 +696,28 @@ extension AppModel {
             sessionStore.store(url: sourceURL, cookie: cookie, userAgent: context.userAgent)
         }
         cleanUpExecution(id)
+    }
+
+    /// Quarantine and "Where from" metadata on the published file
+    /// (technical-spec §3.9). Runs before `cleanUpExecution` so the
+    /// in-session source URL and request referrer are still available; both
+    /// are sanitized inside `DownloadProvenanceMetadata`. A failure is only
+    /// logged (without URL or path) and never changes the completed status.
+    private func applyProvenanceMetadata(_ id: UUID, destination: URL) {
+        guard let record = task(with: id) else { return }
+        let downloadURL = transientSourceURLs[id]?.absoluteString ?? record.sourceURL
+        let referrerURL = record.pageURL ?? transientRequestContexts[id]?.value.referer
+        let failures = DownloadProvenanceMetadata.apply(
+            to: destination,
+            downloadURL: downloadURL,
+            referrerURL: referrerURL
+        )
+        guard !failures.isEmpty else { return }
+        let attributes = failures.map(\.rawValue).joined(separator: ",")
+        AppLogger.shared.warning(
+            .download,
+            "Provenance metadata not written task=\(id.uuidString) attributes=\(attributes)"
+        )
     }
 
     /// Persisted code for a failure the typed branches in `finish(_:error:)`
@@ -903,6 +926,12 @@ extension AppModel {
     }
 
     func cleanUpExecution(_ id: UUID) {
+        if executions[id].requeueAfterPause, let task = task(with: id),
+            task.status == .paused, task.errorCode == nil
+        {
+            update(id) { $0.status = .queued }
+        }
+        executions[id].requeueAfterPause = false
         executions[id].transitionToken = nil
         executions[id].task = nil
         // Bump (not remove) so generation numbers are never reused: start()

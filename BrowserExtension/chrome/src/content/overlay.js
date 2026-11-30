@@ -31,9 +31,11 @@
   // only sustained emptiness unmounts it.
   const EMPTY_CANDIDATES_GRACE_MS = 10_000;
 
-  // i18n core + locale catalogs load before this script (manifest order).
-  // The indirection keeps the overlay functional even if the global is
-  // missing, at the cost of showing raw keys.
+  // This script is injected on demand by the page-UI loader (chrome-extension-
+  // spec §4/§5.5): the static bootstrap provides the i18n core, and the active
+  // locale catalog is injected ahead of this file. The indirection keeps the
+  // overlay functional even if the global is missing, at the cost of showing
+  // raw keys.
   function t(key, params) {
     return globalThis.MacIDMI18n?.t(key, params) ?? key;
   }
@@ -100,6 +102,33 @@
   const youTubeInspections = new Map();
   // Unique id sequence for aria-controls ↔ submenu pairing.
   let submenuIdSeq = 0;
+  // Quality-list order setting (settings.qualityOrder, chrome-extension-spec
+  // §5.7): read from chrome.storage.local and kept current through
+  // storage.onChanged, so a Popup change applies without a page reload.
+  let qualityOrderMode = "compatibility";
+
+  function applyQualityOrderSetting(stored) {
+    const next = globalThis.MacIDMMediaPresentation?.normalizeQualityOrder?.(stored?.qualityOrder) ?? "compatibility";
+    if (next === qualityOrderMode) return;
+    qualityOrderMode = next;
+    if (openPanelFor) refreshOpenPanel(true);
+  }
+
+  function loadQualityOrderSetting() {
+    try {
+      Promise.resolve(chrome.storage?.local?.get?.("settings"))
+        .then((stored) => applyQualityOrderSetting(stored?.settings))
+        .catch(() => {});
+    } catch {}
+  }
+
+  try {
+    chrome.storage?.onChanged?.addListener?.((changes, area) => {
+      if (area !== "local" || !changes?.settings) return;
+      applyQualityOrderSetting(changes.settings.newValue);
+    });
+  } catch {}
+  loadQualityOrderSetting();
 
   function nextSubmenuId() {
     submenuIdSeq += 1;
@@ -267,7 +296,10 @@
   function install() {
     // Load the persisted language choice; panels render on demand so the
     // resolved language applies from the first user interaction.
-    globalThis.MacIDMI18n?.init?.()?.catch?.(() => {});
+    // The bootstrap loader normally initialized i18n already; initOnce shares
+    // that storage read and change listener.
+    const i18n = globalThis.MacIDMI18n;
+    (i18n?.initOnce ?? i18n?.init)?.()?.catch?.(() => {});
     // Subscribe to the shared inspection snapshot stream (§5.1): the
     // coordinator pushes to this tab on every stage/variant change, so the
     // overlay and the Popup see the same counts, sources and stages.
@@ -459,6 +491,7 @@
           const scoped = scopeCandidatesForElement(element, candidates)
             .filter((candidate) => candidate.supported !== false);
           attachment.snapshotCandidates = scoped;
+          updateFabBadge(attachment);
           const liveTitle = displayTitleFor(element);
           if (liveTitle) attachment.titleSnapshot = liveTitle;
         }
@@ -600,7 +633,7 @@
   function fabBoxInView(rect) {
     const viewW = global.innerWidth || 0;
     if (viewW <= 0) return true;
-    return rect.right - 6 > 0 && rect.right - 34 < viewW;
+    return rect.right - 6 > 0 && rect.right - 38 < viewW;
   }
 
   // Modal players can be laid out wider than the viewport (Douyin's modal
@@ -823,35 +856,38 @@
     const scrollY = global.scrollY || document.documentElement.scrollTop || 0;
     const viewW = global.innerWidth || 0;
     const rightEdge = anchorCoversViewport(rect) && viewW > 0
-      ? Math.min(rect.left + rect.width, viewW + 6)
+      // +1 (not +6): the count badge sticks out 5px past the FAB's right
+      // edge and must stay inside the viewport.
+      ? Math.min(rect.left + rect.width, viewW + 1)
       : rect.left + rect.width;
     attachment.host.style.left = `${rightEdge + scrollX}px`;
     // Prefer above the element; fall back to inside top-right when there
     // is not enough room above (e.g. video flush with the iframe top, or a
     // fixed site header owning the outside band — Douyin detail).
     if (hasOutsideRoom(anchor, rect)) {
-      attachment.host.style.top = `${rect.top + scrollY - 32}px`;
+      attachment.host.style.top = `${rect.top + scrollY - 36}px`;
     } else {
       attachment.host.style.top = `${rect.top + scrollY + 6}px`;
     }
   }
 
-  // Generic outside-room probe: the 32px band above the anchor's top-right
+  // Generic outside-room probe: the 36px band above the anchor's top-right
   // must be free or held by ordinary flow content. A fixed/sticky page
   // chrome (site header/nav) owning that band means an outside FAB would
   // float over unrelated UI, so placement falls back inside the anchor.
   // Static flow content (title blocks, previous grid rows) still counts as
   // room — the button painting above it is the unchanged policy.
   function hasOutsideRoom(anchor, rect) {
-    if (rect.top < 32) return false;
+    // 36px FAB band plus the 5px the count badge sticks out above it.
+    if (rect.top < 41) return false;
     if (typeof document.elementsFromPoint !== "function") return true;
     const viewW = global.innerWidth || 0;
     const viewH = global.innerHeight || 0;
     if (viewW <= 0 || viewH <= 0) return true;
-    const x = Math.min(Math.max(rect.right - 20, 0), viewW - 1);
+    const x = Math.min(Math.max(rect.right - 22, 0), viewW - 1);
     // Sample the intended FAB box (top edge and center): a header whose
     // bottom edge cuts into the box still owns part of it.
-    for (const y of [rect.top - 26, rect.top - 16]) {
+    for (const y of [rect.top - 30, rect.top - 18]) {
       let stack = null;
       try {
         stack = document.elementsFromPoint(x, y);
@@ -880,45 +916,82 @@
     const shadow = host.attachShadow({ mode: "open" });
     shadow.innerHTML = `
       <style>
-        /* Token values mirror src/shared/tokens.css (the App's AppTheme);
-           shadow roots cannot load the shared stylesheet, so keep the two
-           in sync when the palette changes. light-dark() follows the
-           system appearance via the color-scheme on .wrap. */
-        .wrap { position: relative; color-scheme: light dark; }
-        /* v4 FAB: flat square button with a neutral surface and a gray
-           download glyph — no blue fill, no badge. */
+        /* Token values mirror src/shared/tokens.css (the App's AppTheme,
+           product-spec §4.0 layered cards); shadow roots cannot load the
+           shared stylesheet, so keep the two in sync when the palette
+           changes. light-dark() follows the system appearance via the
+           color-scheme on .wrap. */
+        .wrap {
+          position: relative; color-scheme: light dark;
+          --accent: light-dark(#5b6cf0, #5f6bcb);
+          --accent-text: light-dark(#4c5be0, #a0a6dc);
+          --text: light-dark(#1d1d1f, #ececee);
+          --text-secondary: light-dark(#6e6e73, #98989f);
+          --surface: light-dark(#ffffff, #2c2c2e);
+          --hairline: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+          --wash: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.06));
+          --motion: 150ms ease-out;
+        }
+        /* Page FAB: 32px rounded square on a solid surface with an
+           accent glyph; 85% at rest so it stays findable on busy players. */
         .fab {
           position: absolute; top: 0; right: 6px;
-          width: 28px; height: 28px; border-radius: 6px;
-          background: light-dark(rgba(255, 255, 255, 0.94), rgba(44, 48, 56, 0.94));
+          width: 32px; height: 32px; border-radius: 8px;
+          background: var(--surface); color: var(--text-secondary);
           border: none; cursor: pointer;
           display: flex; align-items: center; justify-content: center;
-          box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
-          opacity: 0.35; transition: opacity .15s ease, transform .15s ease;
+          box-shadow: 0 1px 3px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.5)),
+            0 4px 12px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.35));
+          /* Quiet at rest so it never competes with the page; users who
+             want it find it at the familiar top-right corner, and hover or
+             focus brings it to full strength in the accent color. */
+          opacity: 0.5; transition: opacity var(--motion), transform var(--motion), color var(--motion);
           padding: 0;
         }
-        .wrap:hover .fab, .fab:focus-visible, .fab.open { opacity: 1; transform: scale(1.05); }
-        .fab svg { width: 14px; height: 14px; fill: light-dark(#5f6b7d, #98a1b3); }
-        /* v4 panel: width adapts to content (300–500px), right edge aligned
-           with the FAB, 340px cap with internal scroll and a sticky header. */
+        .wrap:hover .fab, .fab:focus-visible, .fab.open { opacity: 1; transform: scale(1.04); color: var(--accent); }
+        .fab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+        .fab svg { width: 16px; height: 16px; fill: currentColor; }
+        /* Count badge: only when two or more candidates belong to this
+           element; the number is decorative (the panel header carries it). */
+        .fab-badge {
+          position: absolute; top: -5px; right: -5px;
+          min-width: 16px; height: 16px; padding: 0 4px; box-sizing: border-box;
+          border-radius: 8px; background: var(--text-secondary); color: #fff;
+          font: 600 10px/16px -apple-system, "PingFang SC", sans-serif;
+          text-align: center; font-variant-numeric: tabular-nums;
+          box-shadow: 0 0 0 1.5px var(--surface); pointer-events: none;
+        }
+        .fab-badge[hidden] { display: none; }
+        .wrap:hover .fab-badge, .fab:focus-visible .fab-badge, .fab.open .fab-badge { background: var(--accent); }
+        /* Panel: width adapts to content (300–500px), right edge aligned
+           with the FAB, 340px cap with internal scroll and a sticky header.
+           Solid elevated surface, radius 12, no outline in light mode. */
         .panel {
-          position: absolute; top: 32px; right: 6px;
-          width: max-content; min-width: 300px; max-width: 500px;
+          position: absolute; top: 38px; right: 6px;
+          width: max-content; min-width: 300px; max-width: 420px;
           max-height: 340px; overflow-y: auto; overscroll-behavior: contain;
-          background: light-dark(rgba(255, 255, 255, 0.97), rgba(32, 35, 41, 0.97));
-          color: light-dark(#1f2329, #e8eaf0);
-          border: 1px solid light-dark(rgba(15, 23, 42, 0.12), rgba(255, 255, 255, 0.12));
-          border-radius: 8px;
-          box-shadow: light-dark(0 8px 24px rgba(15, 23, 42, 0.16), 0 8px 24px rgba(0, 0, 0, 0.4));
-          font: 12px/1.5 -apple-system, "PingFang SC", sans-serif;
-          backdrop-filter: blur(8px); overflow-x: hidden;
+          background: var(--surface);
+          color: var(--text);
+          border: 1px solid light-dark(transparent, rgba(255, 255, 255, 0.08));
+          border-radius: 12px;
+          box-shadow: 0 0 0 0.5px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.6)),
+            0 10px 28px light-dark(rgba(15, 23, 42, 0.18), rgba(0, 0, 0, 0.45));
+          font: 13px/1.45 -apple-system, "PingFang SC", sans-serif;
+          overflow-x: hidden;
+        }
+        /* Open animation runs only when the user opens the panel; in-place
+           rebuilds on candidate updates never replay it. */
+        .panel.entering { animation: macidm-panel-in var(--motion); }
+        @keyframes macidm-panel-in {
+          from { opacity: 0; transform: translateY(-4px); }
+          to { opacity: 1; transform: none; }
         }
         .panel header {
           position: sticky; top: 0; z-index: 1;
-          background: light-dark(rgba(255, 255, 255, 0.97), rgba(32, 35, 41, 0.97));
-          padding: 10px 14px 8px; font-weight: 600; font-size: 12px;
+          background: var(--surface);
+          padding: 10px 12px 8px 14px; font-weight: 600; font-size: 13px;
           display: flex; justify-content: space-between; align-items: center; gap: 8px;
-          border-bottom: 1px solid light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
+          border-bottom: 1px solid var(--hairline);
         }
         .panel header .header-titlegroup {
           display: inline-flex; align-items: baseline; gap: 4px; min-width: 0;
@@ -926,40 +999,46 @@
         .panel header .header-title {
           font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
-        .panel header .header-count { color: light-dark(#64748b, #98a1b3); font-weight: 400; flex: none; }
+        .panel header .header-count { color: var(--text-secondary); font-weight: 400; flex: none; }
         .panel header .header-actions { display: flex; align-items: center; gap: 8px; flex: none; }
         .panel .authorize {
           background: none; border: none; cursor: pointer; font: inherit;
-          font-size: 11px; font-weight: 400; white-space: nowrap; padding: 0 2px;
-          color: light-dark(#4c5be0, #a5adfa);
+          font-size: 11px; font-weight: 500; white-space: nowrap; padding: 2px 4px;
+          border-radius: 6px; color: var(--accent-text);
+          transition: background-color var(--motion);
         }
-        .panel .authorize:hover { text-decoration: underline; }
+        .panel .authorize:hover { background: var(--wash); }
         .panel .close {
-          background: none; border: none; color: light-dark(#64748b, #98a1b3);
-          cursor: pointer; font-size: 14px; padding: 0 2px;
+          background: none; border: none; color: var(--text-secondary);
+          cursor: pointer; font-size: 13px; line-height: 1; width: 22px; height: 22px;
+          border-radius: 6px; padding: 0;
+          transition: background-color var(--motion), color var(--motion);
         }
+        .panel .close:hover { background: var(--wash); color: var(--text); }
         .panel .cookie-granted {
-          font-size: 11px; white-space: nowrap; padding: 0 2px;
-          color: light-dark(#64748b, #98a1b3); cursor: default;
+          font-size: 11px; font-weight: 400; white-space: nowrap; padding: 0 2px;
+          color: var(--text-secondary); cursor: default;
         }
         /* Whole-row click model (same as the Popup): the row is the only
-           click target, hover is a 5% neutral fill with no side bar, and
+           click target, hover is a soft neutral wash with no side bar, and
            submit feedback is a toast instead of inline state. */
         .item {
-          position: relative; padding: 10px 14px; cursor: pointer;
-          border-top: 1px solid light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.05));
+          position: relative; padding: 9px 14px; cursor: pointer;
+          border-top: 1px solid var(--hairline);
+          transition: background-color var(--motion);
         }
         .item:first-of-type { border-top: none; }
-        .item:hover { background: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.06)); }
+        .item:hover { background: var(--wash); }
         .item.busy { opacity: 0.55; pointer-events: none; }
-        .item.static { cursor: default; }
+        .item.static { cursor: default; color: var(--text-secondary); }
         .item.static:hover { background: transparent; }
         .item.static.filtered-note {
-          color: light-dark(#64748b, #98a1b3); font-size: 11px; padding: 8px 14px;
+          color: var(--text-secondary); font-size: 11px; padding: 8px 14px;
         }
         .item.has-sub { padding-right: 30px; }
+        .item.has-badge { padding-left: 44px; }
         .name {
-          font-weight: 600; color: light-dark(#111318, #fff);
+          font-weight: 500; color: var(--text);
           overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
         }
         /* Expanded candidate full title (chrome-extension-spec §5.8): .item.open
@@ -970,53 +1049,111 @@
           white-space: normal; text-overflow: clip; overflow-wrap: anywhere;
         }
         .meta {
-          color: light-dark(#64748b, #98a1b3); margin-top: 2px;
+          color: var(--text-secondary); margin-top: 1px; font-size: 11px;
           display: flex; align-items: center; gap: 5px; overflow: hidden;
         }
-        .meta-icon { display: inline-flex; flex: none; opacity: .85; }
         .meta-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+        /* File-type badge (product-spec §4.0): category color at 14% under
+           a glyph in the category color; never used for status. */
+        .cat-badge {
+          position: absolute; left: 14px; top: 17px;
+          width: 20px; height: 20px; border-radius: 5px;
+          display: flex; align-items: center; justify-content: center;
+          color: var(--cat); background: color-mix(in srgb, var(--cat) 14%, transparent);
+        }
+        .cat-badge svg { display: block; }
+        .cat-badge[data-cat="video"] { --cat: light-dark(#5b6cf0, #8e99f0); }
+        .cat-badge[data-cat="audio"] { --cat: light-dark(#d9487d, #ee8aae); }
+        .cat-badge[data-cat="image"] { --cat: light-dark(#1f9e8f, #5ccfc0); }
+        .cat-badge[data-cat="document"] { --cat: light-dark(#2f86d6, #74b5f0); }
+        .cat-badge[data-cat="archive"] { --cat: light-dark(#c27a12, #e6b15a); }
+        .cat-badge[data-cat="application"] { --cat: light-dark(#8757e0, #b394f2); }
+        .cat-badge[data-cat="other"] { --cat: light-dark(#7a7f8c, #a3a8b5); }
         /* Parsing spinner on the main row: an inline rotating ring in the
            meta area (same style as the Popup), replaced by result slots
            like "highest spec: ~XX MB" once parsing completes. */
         .meta-spinner {
           display: inline-flex; flex: none; width: 11px; height: 11px;
           border-radius: 50%;
-          border: 2px solid light-dark(rgba(15, 23, 42, 0.15), rgba(255, 255, 255, 0.18));
-          border-top-color: light-dark(#64748b, #98a1b3);
+          border: 2px solid var(--wash);
+          border-top-color: var(--text-secondary);
           animation: macidm-meta-spin .8s linear infinite;
         }
         @keyframes macidm-meta-spin { to { transform: rotate(360deg); } }
         .chevron {
           position: absolute; right: 12px; top: 50%; transform: translateY(-50%);
-          color: light-dark(#98a1b3, #64748b); font-size: 14px; line-height: 1;
-          transition: transform .15s ease;
+          color: var(--text-secondary); font-size: 14px; line-height: 1;
+          transition: transform var(--motion);
         }
         .item.open .chevron { transform: translateY(-50%) rotate(90deg); }
         /* Accordion quality submenu: expands in place directly below its row. */
-        .submenu { padding: 2px 0 6px; }
+        .submenu { padding: 2px 6px 6px; }
         /* Sub-items are real <button>s: reset UA button chrome so they keep
            the row look while gaining native keyboard activation. */
         .sub-item {
           display: block; width: 100%; box-sizing: border-box; text-align: left;
-          padding: 6px 12px 6px 26px; font-size: 11px; font-family: inherit;
+          padding: 6px 10px 6px 38px; font-size: 12px; font-family: inherit;
           cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-          background: none; border: none; color: inherit;
+          background: none; border: none; color: inherit; border-radius: 6px;
+          transition: background-color var(--motion), color var(--motion);
         }
         .sub-item:hover {
-          background: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.06));
-          color: light-dark(#4c5be0, #a5adfa);
+          background: var(--wash);
+          color: var(--accent-text);
         }
-        .sub-item.parsing { color: light-dark(#64748b, #98a1b3); cursor: default; }
-        .sub-item.parsing:hover { background: transparent; color: light-dark(#64748b, #98a1b3); }
-        .failure { color: light-dark(#d33c41, #f0868a); margin-top: 6px; word-break: break-word; }
+        /* Resolution-grouped quality rows (§5.7): one fixed-column grid per
+           row — resolution (first row of a group only, column reserved) ·
+           codec chip · compact tags · bitrate · size — equal row height, a
+           hairline between resolution groups, no alternate-row indent. */
+        .variant-group + .variant-group { border-top: 1px solid var(--hairline); }
+        .sub-item.v-row {
+          display: grid; align-items: center; column-gap: 8px;
+          /* resolution · codec · bitrate · tags (flexible) · size. Bitrate
+             sits right after the codec so the row reads as one phrase and
+             the only flexible gap is before the size column. */
+          grid-template-columns: 44px 46px 64px minmax(0, 1fr) 76px;
+          height: 28px; padding-top: 0; padding-bottom: 0;
+          text-overflow: clip;
+        }
+        .v-res { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
+        .v-row > .v-res { grid-column: 1; grid-row: 1; }
+        .v-row > .v-codec { grid-column: 2; grid-row: 1; }
+        .v-row > .v-bitrate { grid-column: 3; grid-row: 1; text-align: left; }
+        .v-row > .v-extras { grid-column: 4; grid-row: 1; }
+        .v-row > .v-size { grid-column: 5; grid-row: 1; }
+        .v-codec {
+          box-sizing: border-box; width: 100%; padding: 0 4px; border-radius: 6px;
+          font-size: 10px; font-weight: 500; line-height: 16px; text-align: center;
+          background: var(--wash); color: var(--text-secondary);
+        }
+        .v-codec.v-empty { background: none; }
+        .v-extras { display: flex; gap: 4px; min-width: 0; overflow: hidden; }
+        .v-tag {
+          flex: none; padding: 0 5px; border-radius: 6px;
+          font-size: 10px; font-weight: 500; line-height: 16px;
+          background: var(--wash);
+          color: var(--text-secondary);
+        }
+        .v-bitrate, .v-size { text-align: right; font-variant-numeric: tabular-nums; overflow: hidden; }
+        .v-bitrate { font-size: 11px; color: var(--text-secondary); }
+        .v-size { color: var(--text); }
+        .sub-item.v-row:hover .v-size { color: inherit; }
+        .sub-item.parsing { color: var(--text-secondary); cursor: default; }
+        .sub-item.parsing:hover { background: transparent; color: var(--text-secondary); }
+        .failure { color: light-dark(#c9353b, #f28b8f); margin-top: 6px; word-break: break-word; }
         /* Keyboard focus ring: visible on light, dark and busy page
            backgrounds (inner outline + tinted fill). */
         .item:focus-visible, .sub-item:focus-visible, .close:focus-visible, .authorize:focus-visible {
-          outline: 2px solid light-dark(#4c5be0, #a5adfa);
+          outline: 2px solid var(--accent);
           outline-offset: -2px;
-          background: light-dark(rgba(76, 91, 224, 0.12), rgba(165, 173, 250, 0.16));
+          background: color-mix(in srgb, var(--accent) 12%, transparent);
         }
-        .item:focus-visible:hover { background: light-dark(rgba(76, 91, 224, 0.16), rgba(165, 173, 250, 0.2)); }
+        .item:focus-visible:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+        @media (prefers-reduced-motion: reduce) {
+          .wrap { --motion: 0s linear; }
+          .panel.entering { animation: none; }
+          .meta-spinner { animation-duration: 2.4s; }
+        }
         /* Visually hidden live region for screen-reader status changes
            (parsing / parse failed / submitted / communication failed);
            never shown visually. */
@@ -1028,7 +1165,8 @@
       </style>
       <div class="wrap">
         <button class="fab" type="button" data-macidm-fab aria-expanded="false">
-          <svg viewBox="0 0 24 24"><path d="M11 3h2v9.17l3.59-3.58L18 10l-6 6-6-6 1.41-1.41L11 12.17V3zm-7 15h16v2H4v-2z"/></svg>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 3h2v9.17l3.59-3.58L18 10l-6 6-6-6 1.41-1.41L11 12.17V3zm-7 15h16v2H4v-2z"/></svg>
+          <span class="fab-badge" aria-hidden="true" data-macidm-fab-badge hidden></span>
         </button>
         <div class="sr-status" role="status" aria-live="polite" data-macidm-status></div>
       </div>`;
@@ -1056,7 +1194,28 @@
       // preview has no ancestor chain left, and re-resolving proximity then
       // would leak another card's caption into the persistent panel.
       titleSnapshot: displayTitleFor(element),
+      badge: shadow.querySelector(".fab-badge"),
+      badgeText: null,
     });
+    updateFabBadge(attachments.get(element));
+  }
+
+  // FAB count badge rule: shown only when two or more candidates belong to
+  // this element. It reads the scoped snapshot that attach/syncAttachments
+  // already computed (the same list the panel header counts), so candidate
+  // updates add no scope work, and the DOM is written only on change.
+  function fabBadgeText(count) {
+    if (!Number.isInteger(count) || count < 2) return "";
+    return count > 99 ? "99+" : String(count);
+  }
+
+  function updateFabBadge(attachment) {
+    if (!attachment?.badge) return;
+    const text = fabBadgeText(attachment.snapshotCandidates?.length ?? 0);
+    if (attachment.badgeText === text) return;
+    attachment.badgeText = text;
+    attachment.badge.textContent = text;
+    attachment.badge.hidden = !text;
   }
 
   function detach(element) {
@@ -1215,6 +1374,9 @@
         panel.style.maxWidth = `${anchorWidth - 16}px`;
       }
     }
+    // The open animation belongs to this user action only; rebuilds in
+    // refreshOpenPanel create panels without the class.
+    panel.classList.add("entering");
     shadow.querySelector(".wrap").append(panel);
     // Only after entering the DOM is there a parent node to mount the
     // thumb on (see attachPanelScrollbar).
@@ -1491,16 +1653,14 @@
       const stageText = youTubeStageText(ytSnapshot);
       if (stageText) metaSlots.push(stageText);
     }
-    // The leading category icon matches the App's seven categories
-    // (video/document/archive/...).
-    const metaIcon = document.createElement("span");
-    metaIcon.className = "meta-icon";
+    // Leading file-type badge in the App's seven category colors
+    // (product-spec §4.0), shared with the Popup via category.js.
     const category = globalThis.MacIDMCategory?.categoryForCandidate?.(candidate) ?? "other";
-    metaIcon.innerHTML = globalThis.MacIDMCategory?.categoryIconSVG?.(category, 12) ?? "";
+    const badge = globalThis.MacIDMCategory?.createCategoryBadge?.(document, category, 12) ?? null;
     const metaText = document.createElement("span");
     metaText.className = "meta-text";
     metaText.textContent = metaSlots.join(" · ");
-    meta.append(metaIcon, metaText);
+    meta.append(metaText);
     // Inspection in flight: the main row's meta area shows the spinner
     // directly (no need to expand the drawer to see "Parsing…"); once the
     // inspection completes it is replaced by result slots like "highest
@@ -1513,6 +1673,10 @@
       meta.append(spinner);
     }
     item.append(name, meta);
+    if (badge) {
+      item.classList.add("has-badge");
+      item.append(badge);
+    }
 
     // Unified drawer interaction (identical across sites): every actionable
     // candidate row expands on click — the expanded view shows the full
@@ -1630,26 +1794,116 @@
       submenu.append(buildDownloadNowItem(candidate, itemEl, element));
       return submenu;
     }
-    for (const { variant, label } of labeledVariants) {
-      // Real <button>: native Enter/Space activation and focus semantics.
-      const option = document.createElement("button");
-      option.type = "button";
-      option.className = "sub-item";
-      option.setAttribute("data-macidm-btn-variant", "");
-      option.setAttribute("data-macidm-variant-label", label);
-      option.textContent = label;
-      option.title = overlayVariantTooltip(variant);
-      option.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        const ok = await submitDownload(candidate, variant, itemEl, element);
-        if (ok) {
-          openSubFor = null;
-          refreshOpenPanel(true);
-        }
-      });
-      submenu.append(option);
-    }
+    appendVariantOptions(submenu, candidate, labeledVariants, itemEl, element);
     return submenu;
+  }
+
+  // One variant option. Real <button>: native Enter/Space activation and
+  // focus semantics. `entry` is the grouped presentation (null = flat row).
+  function buildVariantOption(candidate, variant, label, itemEl, element, entry = null, resolution = "") {
+    const option = document.createElement("button");
+    option.type = "button";
+    option.className = "sub-item";
+    option.setAttribute("data-macidm-btn-variant", "");
+    option.setAttribute("data-macidm-variant-label", label);
+    option.title = overlayVariantTooltip(variant);
+    if (!entry) {
+      option.textContent = label;
+    } else {
+      // Grouped row (§5.7): a fixed-column grid — resolution (only on the
+      // group's first row, column always reserved) · codec chip · compact
+      // tags · bitrate · size — so every row lines up. The accessible name
+      // spells out resolution, codec, tags, bitrate and size on every row.
+      option.classList.add("v-row");
+      const cell = (className, text) => {
+        const span = document.createElement("span");
+        span.className = className;
+        if (text) span.textContent = text;
+        option.append(span);
+        return span;
+      };
+      cell("v-res", entry.primary ? resolution : "");
+      cell(entry.codec ? "v-codec" : "v-codec v-empty", entry.codec);
+      const extras = cell("v-extras", "");
+      for (const tag of entry.extras) {
+        const chip = document.createElement("span");
+        chip.className = "v-tag";
+        chip.textContent = tag;
+        extras.append(chip);
+      }
+      cell("v-bitrate", entry.bitrate);
+      const estimatedSize = estimatedSizeForVariant(variant);
+      const sizeText = estimatedSize == null
+        ? ""
+        : t("common.approxSize", { size: formatBytes(estimatedSize) ?? t("common.unknown") });
+      cell("v-size", sizeText);
+      const spoken = [resolution, entry.codec, ...entry.extras, entry.bitrate, sizeText].filter(Boolean).join(" · ");
+      option.setAttribute("aria-label", spoken || label);
+    }
+    option.addEventListener("click", async (event) => {
+      event.stopPropagation();
+      const ok = await submitDownload(candidate, variant, itemEl, element);
+      if (ok) {
+        openSubFor = null;
+        refreshOpenPanel(true);
+      }
+    });
+    return option;
+  }
+
+  // Quality list (§5.7): flat when every resolution is unique; otherwise one
+  // role="group" per resolution, ordered by the quality-order setting.
+  // Grouping only reorders the same labeled variants — the submitted
+  // variant is unchanged. In the hardware-aware mode the first render uses
+  // the compatibility order; when the one-time decoder probe resolves, the
+  // groups are re-sorted in place only if this list is still open and
+  // untouched.
+  function appendVariantOptions(submenu, candidate, labeledVariants, itemEl, element) {
+    const presentation = globalThis.MacIDMMediaPresentation;
+    const variants = labeledVariants.map((entry) => entry.variant);
+    const { order, ready } = presentation?.qualityCodecOrder?.(qualityOrderMode) ?? { order: undefined, ready: null };
+    const grouping = presentation?.groupVariantsByResolution?.(variants, { codecOrder: order });
+    if (!grouping?.tabular) {
+      for (const { variant, label } of labeledVariants) {
+        submenu.append(buildVariantOption(candidate, variant, label, itemEl, element));
+      }
+      return;
+    }
+    const buildGroups = (result) => result.groups.map((group) => {
+      const container = document.createElement("div");
+      container.className = "variant-group";
+      container.setAttribute("role", "group");
+      if (group.resolution) container.setAttribute("aria-label", group.resolution);
+      for (const entry of group.items) {
+        const { variant, label } = labeledVariants[entry.index];
+        const option = buildVariantOption(candidate, variant, label, itemEl, element, entry, group.resolution);
+        option.setAttribute("data-macidm-variant-index", String(entry.index));
+        container.append(option);
+      }
+      return container;
+    });
+    const containers = buildGroups(grouping);
+    submenu.append(...containers);
+    if (!ready) return;
+    const mode = qualityOrderMode;
+    ready.then((codecOrder) => {
+      const untouched = submenu.isConnected
+        && mode === qualityOrderMode
+        && containers.every((container) => container.parentNode === submenu);
+      if (!untouched) return;
+      const next = presentation.groupVariantsByResolution(variants, { codecOrder });
+      const sequence = (result) => result.groups.map((group) => group.items.map((item) => item.index).join(",")).join("|");
+      if (sequence(next) === sequence(grouping)) return;
+      const root = submenu.getRootNode?.();
+      const focusedIndex = root?.activeElement?.getAttribute?.("data-macidm-variant-index") ?? null;
+      const replacements = document.createDocumentFragment();
+      replacements.append(...buildGroups(next));
+      containers[0].replaceWith(replacements);
+      for (const container of containers.slice(1)) container.remove();
+      if (focusedIndex != null) {
+        submenu.querySelector(`[data-macidm-variant-index="${focusedIndex}"]`)?.focus?.();
+      }
+    }).catch(() => {});
   }
 
   // First positive duration across parsed variants: App inspections return
@@ -1836,24 +2090,7 @@
       submenu.append(note);
       return submenu;
     }
-    for (const { variant, label } of labeledVariants) {
-      const option = document.createElement("button");
-      option.type = "button";
-      option.className = "sub-item";
-      option.setAttribute("data-macidm-btn-variant", "");
-      option.setAttribute("data-macidm-variant-label", label);
-      option.textContent = label;
-      option.title = overlayVariantTooltip(variant);
-      option.addEventListener("click", async (event) => {
-        event.stopPropagation();
-        const ok = await submitDownload(candidate, variant, itemEl, element);
-        if (ok) {
-          openSubFor = null;
-          refreshOpenPanel(true);
-        }
-      });
-      submenu.append(option);
-    }
+    appendVariantOptions(submenu, candidate, labeledVariants, itemEl, element);
     if (labeledVariants.length === 0) {
       if (stage === "complete") {
         // Complete but indistinguishable: unify on the "download now"

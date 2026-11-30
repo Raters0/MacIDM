@@ -381,6 +381,7 @@ public final class UDSBridgeClient: @unchecked Sendable {
         closeUnlocked()
         let newDescriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
         guard newDescriptor >= 0 else { throw posixError("socket") }
+        descriptor = newDescriptor
         do {
             try SocketIO.configureTimeouts(newDescriptor)
             try withSocketAddress(path: socketURL.path) { address, length in
@@ -388,7 +389,6 @@ public final class UDSBridgeClient: @unchecked Sendable {
                     throw BridgeError.connectionFailed
                 }
             }
-            descriptor = newDescriptor
             try authenticate()
         } catch {
             closeUnlocked()

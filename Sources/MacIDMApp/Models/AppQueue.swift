@@ -82,16 +82,42 @@ struct AppQueue: Codable, Identifiable, Hashable, Sendable {
         // Calendar.weekday: 1 = Sunday ... 7 = Saturday; map to bit index
         // 0 = Monday ... 6 = Sunday.
         let bitIndex = (weekday + 5) % 7
-        guard scheduleDays & (1 << bitIndex) != 0 else { return false }
-        let hour = calendar.component(.hour, from: date)
-        let minute = calendar.component(.minute, from: date)
-        let now = hour * 60 + minute
+        let time = calendar.dateComponents([.hour, .minute], from: date)
+        let now = (time.hour ?? 0) * 60 + (time.minute ?? 0)
         let stop = scheduleStopMinutes ?? 1440
-        if scheduleStartMinutes <= stop {
-            return now >= scheduleStartMinutes && now < stop
+        if stop < scheduleStartMinutes, now < stop {
+            // After midnight, the window belongs to the day on which it started.
+            return scheduleDays & (1 << ((bitIndex + 6) % 7)) != 0
         }
-        // Window crosses midnight (e.g. 22:00 → 06:00).
-        return now >= scheduleStartMinutes || now < stop
+        return scheduleDays & (1 << bitIndex) != 0 && now >= scheduleStartMinutes
+            && (stop < scheduleStartMinutes || now < stop)
+    }
+
+    struct ScheduleEvent: Equatable, Sendable {
+        enum Kind: Sendable {
+            case start
+            case stop
+        }
+
+        let date: Date
+        let kind: Kind
+    }
+
+    func nextScheduleEvent(after date: Date, calendar: Calendar = .current) -> ScheduleEvent? {
+        guard scheduleEnabled, scheduleDays != 0,
+            scheduleStartMinutes != scheduleStopMinutes,
+            !(scheduleDays == 127 && scheduleStartMinutes == 0 && scheduleStopMinutes == nil),
+            let reference = calendar.dateInterval(of: .minute, for: date)?.start
+        else { return nil }
+        let wasActive = scheduleSaysActive(at: reference, calendar: calendar)
+        for offset in 1...(8 * 24 * 60) {
+            let candidate = reference.addingTimeInterval(TimeInterval(offset * 60))
+            let isActive = scheduleSaysActive(at: candidate, calendar: calendar)
+            if isActive != wasActive {
+                return ScheduleEvent(date: candidate, kind: isActive ? .start : .stop)
+            }
+        }
+        return nil
     }
 
     var scheduleSummary: String {

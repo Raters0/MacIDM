@@ -2,6 +2,31 @@ import Foundation
 import IDMEngine
 
 extension AppModel {
+    /// One-click sample for the first-run checklist: downloads the repository
+    /// README over plain HTTP so the user can watch a real task complete.
+    @discardableResult
+    func startSampleDownload() -> Bool {
+        let destination = URL(fileURLWithPath: settings.downloadDirectory, isDirectory: true)
+            .appendingPathComponent("MacIDM-README.md")
+        do {
+            try addDownload(
+                urlString: "https://raw.githubusercontent.com/Raters0/MacIDM/main/README.md",
+                destination: destination,
+                maximumParallelRequests: settings.maximumParallelRequests,
+                expectedSHA256: nil,
+                startImmediately: true,
+                automaticRename: true
+            )
+            return true
+        } catch {
+            presentedError = PresentedError(
+                title: String(localized: "无法开始示例下载"),
+                message: error.localizedDescription
+            )
+            return false
+        }
+    }
+
     func addDownload(
         urlString: String,
         destination: URL,
@@ -10,6 +35,7 @@ extension AppModel {
         startImmediately: Bool,
         sourceKind: DownloadSourceKind = .http,
         requestContext: DownloadRequestContext? = nil,
+        siteCredentialID: UUID? = nil,
         automaticRename: Bool = false,
         pairAudioURL: URL? = nil,
         pairCID: String? = nil,
@@ -20,11 +46,20 @@ extension AppModel {
         categoryOverride: DownloadCategory? = nil,
         mimeType: String? = nil,
         selectionIntent: Date? = nil,
-        takeoverDraftID: String? = nil
+        preparedTakeover: PreparedInteractiveTakeover? = nil
     ) throws {
-        let takeover = try takeoverDraftID.map { try validatedInteractiveTakeover($0) }
+        let takeover = try preparedTakeover.map { try validatedInteractiveTakeover($0.draftID) }
         let trimmedURL = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmedURL) else { throw IDMError.invalidURL }
+        if let preparedTakeover {
+            let probed = preparedTakeover.request
+            guard probed.url == url, probed.sourceKind == sourceKind, probed.backend == backend,
+                probed.requestContext == requestContext, preparedTakeover.siteCredentialID == siteCredentialID
+            else { throw BrowserTakeoverError.invalidState }
+        }
+        if let siteCredentialID, siteCredentialStore.credential(id: siteCredentialID, for: url) == nil {
+            throw SiteCredentialStoreError.credentialUnavailable
+        }
         // 带音轨的提交合法形态：.dash（Bilibili m4s 直链 pair）与 .hls
         // （EXT-X-MEDIA 音频组，输入是媒体清单，HLS pair 执行器负责下载
         // + 合并）。其余 sourceKind 与音轨互斥。
@@ -103,7 +138,7 @@ extension AppModel {
             updatedAt: now,
             status: takeover != nil ? .takeoverPending : (startImmediately ? .queued : .paused),
             receivedBytes: 0,
-            totalBytes: estimatedSize,
+            totalBytes: preparedTakeover?.probedSize ?? estimatedSize,
             bytesPerSecond: 0,
             speedHistory: [],
             sha256: nil,
@@ -113,6 +148,7 @@ extension AppModel {
             segments: []
         )
         task.priority = min(100, max(-100, priority))
+        task.siteCredentialID = siteCredentialID
         task.mediaDuration = mediaDuration
         task.categoryOverride = categoryOverride
         task.mimeType = mimeType
@@ -161,9 +197,15 @@ extension AppModel {
             transientPairAudioURLs[task.id] = pairAudioURL
             if let pairCID { transientPairCIDs[task.id] = pairCID }
         }
-        if let requestContext {
+        if let requestContext,
+            requestContext.cookie != nil || requestContext.referer != nil || requestContext.userAgent != nil
+        {
             transientRequestContexts[task.id] = TransientRequestContext(
-                value: requestContext,
+                value: DownloadRequestContext(
+                    cookie: requestContext.cookie,
+                    referer: requestContext.referer,
+                    userAgent: requestContext.userAgent
+                ),
                 expiresAt: now.addingTimeInterval(24 * 60 * 60)
             )
         }

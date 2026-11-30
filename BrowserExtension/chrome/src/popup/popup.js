@@ -3,6 +3,7 @@ import { t, i18n, hydrateDocument } from "../shared/i18n-access.js";
 import { STORAGE_SETTINGS_KEY } from "../shared/constants.js";
 
 const hostStatus = document.querySelector("#host-status");
+const hostStatusLabel = document.querySelector("#host-status-label");
 const takeoverToggle = document.querySelector("#takeover-toggle");
 const governanceToggle = document.querySelector("#sniff-governance-toggle");
 const previewToggle = document.querySelector("#preview-toggle");
@@ -21,6 +22,7 @@ const mediaLoading = document.querySelector("#media-loading");
 const filteredNote = document.querySelector("#filtered-note");
 const mediaList = document.querySelector("#media-list");
 const languageSelect = document.querySelector("#language-select");
+const qualityOrderSelect = document.querySelector("#quality-order-select");
 
 // Translucent overlay scrollbar: takes no layout width, appears while
 // scrolling and auto-hides after it stops.
@@ -73,6 +75,8 @@ function updateSniffingIndicator(candidates) {
 }
 let mediaRefreshTimer;
 let fragmentGroupExpanded = false;
+// Image annex group (§5.7): collapsed by default, remembered for this Popup.
+let imageGroupExpanded = false;
 let lastRenderFingerprint = "";
 // Previous page's YouTube videoId: a same-video parameter change is not a
 // transition (chrome-extension-spec §5.8).
@@ -87,6 +91,9 @@ let cookieRowInFlight = false;
 // Inline media preview (opt-in): allocates a decoder per open preview, so it
 // is off by default and gated behind the menu toggle.
 let previewEnabled = false;
+// Quality-list order (settings.qualityOrder, chrome-extension-spec §5.7):
+// "compatibility" (default) or "hardware".
+let qualityOrderMode = "compatibility";
 let previewVideo = null;
 let previewHls = null;
 const autoInspectedUrls = new Set();
@@ -165,7 +172,25 @@ async function initialize() {
     lastRenderFingerprint = "";
     renderMediaCandidates(currentMedia);
   });
-  await Promise.allSettled([refreshPermission(), refreshStatus(), loadPreviewSetting(), refreshMediaCandidates()]);
+  qualityOrderSelect.addEventListener("change", () => {
+    qualityOrderMode = globalThis.MacIDMMediaPresentation.normalizeQualityOrder(qualityOrderSelect.value);
+    chrome.storage.local
+      .get(STORAGE_SETTINGS_KEY)
+      .then((stored) => {
+        const settings = { ...(stored?.[STORAGE_SETTINGS_KEY] || {}), qualityOrder: qualityOrderMode };
+        return chrome.storage.local.set({ [STORAGE_SETTINGS_KEY]: settings });
+      })
+      .catch(() => {});
+    lastRenderFingerprint = "";
+    renderMediaCandidates(currentMedia);
+  });
+  await Promise.allSettled([
+    refreshPermission(),
+    refreshStatus(),
+    loadPreviewSetting(),
+    loadQualityOrderSetting(),
+    refreshMediaCandidates(),
+  ]);
   // Once hls.js is available, re-render so HLS candidates can be probed and
   // previewed (the first render happened before the lib finished loading).
   ensureHlsLib()
@@ -373,8 +398,7 @@ async function refreshStatus() {
   try {
     const status = await chrome.runtime.sendMessage({ type: "popup.status" });
     const online = status?.connected === true;
-    hostStatus.classList.toggle("online", online);
-    hostStatus.classList.toggle("offline", !online);
+    setHostStatus(online);
     // An unreachable App is a state with a remedy, not a fault: name the
     // remedy in the dot's tooltip (launch the App vs. install the Host)
     // instead of the generic "not connected".
@@ -404,10 +428,20 @@ async function refreshStatus() {
       }
     }
   } catch {
-    hostStatus.classList.remove("online");
-    hostStatus.classList.add("offline");
+    setHostStatus(false);
     hostStatus.title = t("popup.hostDisconnected");
   }
+}
+
+// Header capsule: state class drives the dot color; the short label is the
+// capsule's visible (and accessible) text. data-i18n follows the state so a
+// later hydrateDocument() keeps the current wording.
+function setHostStatus(online) {
+  hostStatus.classList.toggle("online", online);
+  hostStatus.classList.toggle("offline", !online);
+  const key = online ? "popup.statusConnected" : "popup.statusDisconnected";
+  hostStatusLabel.setAttribute("data-i18n", key);
+  hostStatusLabel.textContent = t(key);
 }
 
 async function refreshMediaCandidates() {
@@ -622,10 +656,14 @@ function renderMediaCandidates(payload) {
   for (const candidate of buckets.media) {
     mediaList.append(renderCandidate(candidate, nameCount));
   }
-  for (const key of ["images", "other"]) {
-    if (buckets[key].length === 0) continue;
-    mediaList.append(renderSectionHeader(key, buckets[key].length));
-    for (const candidate of buckets[key]) {
+  // Images follow the media rows as one collapsed group (§5.7), so a page
+  // with many hash-named images never pushes video/audio rows out of view.
+  if (buckets.images.length > 0) {
+    mediaList.append(renderImageGroup(buckets.images, nameCount));
+  }
+  if (buckets.other.length > 0) {
+    mediaList.append(renderSectionHeader("other", buckets.other.length));
+    for (const candidate of buckets.other) {
       mediaList.append(renderCandidate(candidate, nameCount));
     }
   }
@@ -745,6 +783,21 @@ async function loadPreviewSetting() {
   }
 }
 
+async function loadQualityOrderSetting() {
+  let next = "compatibility";
+  try {
+    const stored = await chrome.storage.local.get(STORAGE_SETTINGS_KEY);
+    next = globalThis.MacIDMMediaPresentation.normalizeQualityOrder(stored?.[STORAGE_SETTINGS_KEY]?.qualityOrder);
+  } catch {
+    // Unreadable storage keeps the default order.
+  }
+  qualityOrderSelect.value = next;
+  if (next === qualityOrderMode) return;
+  qualityOrderMode = next;
+  lastRenderFingerprint = "";
+  renderMediaCandidates(currentMedia);
+}
+
 function releasePreview() {
   if (previewHls) {
     try { previewHls.destroy(); } catch { /* ignore */ }
@@ -810,6 +863,25 @@ function buildPreviewElement(candidate) {
   return wrap;
 }
 
+/// Collapsed "图片 (N)" group. Open state survives the auto-refresh
+/// re-render (module state, like the fragment group); rows use a middle-
+/// truncated name so the extension-bearing tail of a hash name stays visible.
+function renderImageGroup(images, nameCount) {
+  const details = document.createElement("details");
+  details.className = "fragment-group image-group";
+  details.open = imageGroupExpanded;
+  details.addEventListener("toggle", () => {
+    imageGroupExpanded = details.open;
+  });
+  const summary = document.createElement("summary");
+  summary.textContent = `${t(SECTION_LABEL_KEYS.images)} (${images.length})`;
+  details.append(summary);
+  for (const candidate of images) {
+    details.append(renderCandidate(candidate, nameCount, { compactName: true }));
+  }
+  return details;
+}
+
 function renderFragmentGroup(fragments) {
   // When only one group exists, the collapsed summary would say "N
   // segments" (N = totalRequests from segmentCount) but expanding reveals
@@ -854,7 +926,7 @@ function renderFragmentGroup(fragments) {
   return details;
 }
 
-function renderCandidate(candidate, nameCount) {
+function renderCandidate(candidate, nameCount, options = {}) {
   const fragment = document.createDocumentFragment();
   const row = document.createElement("article");
   row.className = "media-row";
@@ -885,6 +957,13 @@ function renderCandidate(candidate, nameCount) {
     if (resLabel) displayName = `${smartName} · ${resLabel}`;
   }
   title.textContent = displayName;
+  // Image group rows (collapsed state): middle truncation keeps the head and
+  // the extension of long hash names; the expanded row and the tooltip keep
+  // the full name.
+  if (options.compactName
+    && openAccordionUrl !== `${candidateKey(candidate)}|${candidate.format ?? ""}|${candidate.pairKind ?? ""}`) {
+    title.textContent = globalThis.MacIDMMediaPresentation?.middleTruncate?.(displayName, 32) ?? displayName;
+  }
   const meta = document.createElement("div");
   meta.className = "media-meta";
   // The "format · quality · size · duration" slots only show items that
@@ -928,16 +1007,16 @@ function renderCandidate(candidate, nameCount) {
     if (stageText) metaSlots.push(stageText);
   }
 
-  const metaIcon = document.createElement("span");
-  metaIcon.className = "meta-icon";
+  // Leading file-type badge in the App's category colors (product-spec
+  // §4.0), the same element the in-page panel uses.
   const category = globalThis.MacIDMCategory?.categoryForCandidate?.(candidate) ?? "other";
-  metaIcon.innerHTML = globalThis.MacIDMCategory?.categoryIconSVG?.(category, 12) ?? "";
+  const badge = globalThis.MacIDMCategory?.createCategoryBadge?.(document, category, 12) ?? null;
 
   const metaText = document.createElement("span");
   metaText.className = "meta-text";
   metaText.textContent = metaSlots.join(" · ");
 
-  meta.append(metaIcon, metaText);
+  meta.append(metaText);
   // Inspection in flight: the main row's meta area shows the spinner
   // directly (no need to expand the drawer to see "Parsing…"); once the
   // inspection completes it is replaced by result slots like "highest
@@ -968,6 +1047,7 @@ function renderCandidate(candidate, nameCount) {
   if (candidate.confidence === "extension") tooltipParts.push(t("popup.metaInferred"));
   if (candidate.pairNote) tooltipParts.push(candidate.pairNote);
 
+  if (badge) row.append(badge);
   row.append(content);
 
   // dash-json is a DASH-manifest JSON identified by response-body deep
@@ -1085,15 +1165,108 @@ function renderQualityAccordion(candidate) {
     sub.append(buildDownloadNowOption(candidate));
     return sub;
   }
-  for (const variant of meaningfulVariants) {
-    const option = document.createElement("div");
-    option.className = "pv-opt";
-    option.textContent = variantOptionLabel(variant);
-    option.title = variantTooltip(variant);
-    option.addEventListener("click", () => enqueueVariant(candidate, variant, option));
-    sub.append(option);
-  }
+  appendVariantOptions(sub, candidate, meaningfulVariants);
   return sub;
+}
+
+/// One quality option. `entry` is the resolution-grouped presentation
+/// (null = flat row, unchanged text). Keyboard: role=button + Enter/Space.
+function buildVariantOption(candidate, variant, entry = null, resolution = "") {
+  const option = document.createElement("div");
+  option.className = "pv-opt";
+  option.setAttribute("role", "button");
+  option.setAttribute("tabindex", "0");
+  const label = variantOptionLabel(variant);
+  option.title = variantTooltip(variant);
+  if (!entry) {
+    option.textContent = label;
+  } else {
+    // Grouped row (§5.7): fixed-column grid — resolution (first row of the
+    // group only, column always reserved) · codec chip · compact tags ·
+    // bitrate · size. The accessible name lists every cell on every row.
+    option.classList.add("pv-row");
+    const cell = (className, text) => {
+      const span = document.createElement("span");
+      span.className = className;
+      if (text) span.textContent = text;
+      option.append(span);
+      return span;
+    };
+    cell("pv-res", entry.primary ? resolution : "");
+    cell(entry.codec ? "pv-codec" : "pv-codec pv-empty", entry.codec);
+    const extras = cell("pv-extras", "");
+    for (const tag of entry.extras) {
+      const chip = document.createElement("span");
+      chip.className = "pv-tag";
+      chip.textContent = tag;
+      extras.append(chip);
+    }
+    cell("pv-bitrate", entry.bitrate);
+    const estimatedSize = estimatedSizeForVariant(variant);
+    const sizeText = estimatedSize == null
+      ? ""
+      : t("common.approxSize", { size: formatBytes(estimatedSize) ?? t("common.unknown") });
+    cell("pv-size", sizeText);
+    const spoken = [resolution, entry.codec, ...entry.extras, entry.bitrate, sizeText].filter(Boolean).join(" · ");
+    option.setAttribute("aria-label", spoken || label);
+  }
+  option.addEventListener("click", () => enqueueVariant(candidate, variant, option));
+  option.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      enqueueVariant(candidate, variant, option);
+    }
+  });
+  return option;
+}
+
+/// Quality list (chrome-extension-spec §5.7): flat when every resolution is
+/// unique; otherwise one role="group" per resolution, ordered by the
+/// quality-order setting. Only the order changes — the same variants are
+/// submitted. In the hardware-aware mode the first render uses the
+/// compatibility order and re-sorts in place once the one-time decoder probe
+/// resolves, only if this drawer is still open and untouched.
+function appendVariantOptions(sub, candidate, variants) {
+  const presentation = globalThis.MacIDMMediaPresentation;
+  const { order, ready } = presentation?.qualityCodecOrder?.(qualityOrderMode) ?? { order: undefined, ready: null };
+  const grouping = presentation?.groupVariantsByResolution?.(variants, { codecOrder: order });
+  if (!grouping?.tabular) {
+    for (const variant of variants) sub.append(buildVariantOption(candidate, variant));
+    return;
+  }
+  const buildGroups = (result) => result.groups.map((group) => {
+    const container = document.createElement("div");
+    container.className = "pv-group";
+    container.setAttribute("role", "group");
+    if (group.resolution) container.setAttribute("aria-label", group.resolution);
+    for (const entry of group.items) {
+      const option = buildVariantOption(candidate, entry.variant, entry, group.resolution);
+      option.setAttribute("data-macidm-variant-index", String(entry.index));
+      container.append(option);
+    }
+    return container;
+  });
+  const containers = buildGroups(grouping);
+  sub.append(...containers);
+  if (!ready) return;
+  const mode = qualityOrderMode;
+  ready.then((codecOrder) => {
+    const untouched = sub.isConnected
+      && mode === qualityOrderMode
+      && containers.every((container) => container.parentNode === sub);
+    if (!untouched) return;
+    const next = presentation.groupVariantsByResolution(variants, { codecOrder });
+    const sequence = (result) => result.groups.map((group) => group.items.map((item) => item.index).join(",")).join("|");
+    if (sequence(next) === sequence(grouping)) return;
+    const focusedIndex = document.activeElement?.getAttribute?.("data-macidm-variant-index") ?? null;
+    const replacements = document.createDocumentFragment();
+    replacements.append(...buildGroups(next));
+    containers[0].replaceWith(replacements);
+    for (const container of containers.slice(1)) container.remove();
+    if (focusedIndex != null) {
+      sub.querySelector(`[data-macidm-variant-index="${focusedIndex}"]`)?.focus?.();
+    }
+  }).catch(() => {});
 }
 
 /// A single "download now" sub-item: candidates with no quality choice all
@@ -1137,14 +1310,7 @@ function renderYouTubeAccordion(candidate, sub) {
     sub.append(note);
     return sub;
   }
-  for (const variant of meaningfulVariants) {
-    const option = document.createElement("div");
-    option.className = "pv-opt";
-    option.textContent = variantOptionLabel(variant);
-    option.title = variantTooltip(variant);
-    option.addEventListener("click", () => enqueueVariant(candidate, variant, option));
-    sub.append(option);
-  }
+  appendVariantOptions(sub, candidate, meaningfulVariants);
   if (meaningfulVariants.length === 0) {
     if (stage === "partial" || stage === "failed") {
       const note = document.createElement("div");

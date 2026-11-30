@@ -1,4 +1,5 @@
 import Foundation
+import IDMEngine
 import MacIDMBridge
 import XCTest
 
@@ -9,11 +10,16 @@ final class InteractiveTakeoverTests: XCTestCase {
     private let secret = Data(repeating: 9, count: 32)
     private let client = "chrome:interactive-fixture"
 
-    private func fixture() throws -> (AppModel, MessageRequest, URL) {
+    private func fixture(
+        probe: @escaping @Sendable (DownloadRequest) async throws -> ResourceInfo = { request in
+            ResourceInfo(finalURL: request.url, size: 4096, supportsRange: false)
+        }
+    ) throws -> (AppModel, MessageRequest, URL) {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let model = AppModel(
             storeDirectory: directory.appendingPathComponent("state"),
-            settings: AppSettings(defaults: makeIsolatedDefaults())
+            settings: AppSettings(defaults: makeIsolatedDefaults()),
+            browserProbe: probe
         )
         model.newDownloadPresenter = { _ in }
         addTeardownBlock { @MainActor in
@@ -24,7 +30,7 @@ final class InteractiveTakeoverTests: XCTestCase {
             requestId: UUID().uuidString, idempotencyKey: "profile:download-42", type: "download.enqueue",
             payload: [
                 "url": .string("https://example.test/file.zip"), "browserDownloadId": .number(42),
-                "interactive": .bool(true),
+                "interactive": .bool(true), "totalBytes": .number(4096),
             ]
         )
         try MessageValidator.validate(request)
@@ -42,11 +48,19 @@ final class InteractiveTakeoverTests: XCTestCase {
         XCTAssertEqual(replay.type, "download.confirmationPending")
         XCTAssertEqual(presentationCount, 1)
         let draft = try XCTUnwrap(model.pendingDownloadDrafts.values.first)
+        let prepared = try await model.prepareInteractiveTakeover(
+            XCTUnwrap(draft.takeoverDraftID),
+            request: DownloadRequest(
+                url: XCTUnwrap(URL(string: "https://example.test/user-selected.zip")),
+                destination: directory.appendingPathComponent("selected.zip")
+            ),
+            siteCredentialID: nil
+        )
         try model.addDownload(
             urlString: "https://example.test/user-selected.zip",
             destination: directory.appendingPathComponent("selected.zip"),
             maximumParallelRequests: 2, expectedSHA256: nil, startImmediately: false,
-            takeoverDraftID: draft.takeoverDraftID
+            preparedTakeover: prepared
         )
         XCTAssertEqual(model.tasks.first?.status, .takeoverPending)
         XCTAssertTrue(model.executions.tasks.isEmpty)
@@ -88,15 +102,49 @@ final class InteractiveTakeoverTests: XCTestCase {
                 )
                 _ = await model.handleBrowserBridgeRequest(abandon, clientID: client, secret: secret)
             }
-            XCTAssertThrowsError(
-                try model.addDownload(
-                    urlString: draft.url.absoluteString, destination: directory.appendingPathComponent("late.zip"),
-                    maximumParallelRequests: 1, expectedSHA256: nil, startImmediately: true,
-                    takeoverDraftID: draft.takeoverDraftID
-                ))
+            do {
+                _ = try await model.prepareInteractiveTakeover(
+                    XCTUnwrap(draft.takeoverDraftID),
+                    request: DownloadRequest(url: draft.url, destination: directory.appendingPathComponent("late.zip")),
+                    siteCredentialID: nil
+                )
+                XCTFail("An abandoned browser download must not be eligible for submission")
+            } catch BrowserTakeoverError.abandoned {
+            }
             XCTAssertTrue(model.tasks.isEmpty)
             let response = await model.handleBrowserBridgeRequest(request, clientID: client, secret: secret)
             XCTAssertEqual(response.error?.code, "TAKEOVER_ABANDONED")
         }
+    }
+
+    func testProbe403WithKnownBrowserSizeHandsDownloadBackBeforeCancel() async throws {
+        let (model, request, directory) = try fixture { request in
+            XCTAssertEqual(request.url.absoluteString, "https://example.test/file.zip")
+            XCTAssertEqual(request.requestContext?.referer, "https://example.test/article")
+            throw IDMError.httpStatus(403)
+        }
+        let first = await model.handleBrowserBridgeRequest(request, clientID: client, secret: secret)
+        XCTAssertEqual(first.type, "download.confirmationPending")
+        let draft = try XCTUnwrap(model.pendingDownloadDrafts.values.first)
+        XCTAssertEqual(draft.estimatedSize, 4096)
+
+        do {
+            _ = try await model.prepareInteractiveTakeover(
+                XCTUnwrap(draft.takeoverDraftID),
+                request: DownloadRequest(
+                    url: draft.url, destination: directory.appendingPathComponent("file.zip"),
+                    requestContext: DownloadRequestContext(referer: "https://example.test/article")
+                ),
+                siteCredentialID: nil
+            )
+            XCTFail("A forbidden resource must not become ready for takeover")
+        } catch BrowserTakeoverError.resourceUnavailable {
+        }
+
+        let poll = await model.handleBrowserBridgeRequest(request, clientID: client, secret: secret)
+        XCTAssertEqual(poll.error?.code, "TAKEOVER_ABANDONED")
+        XCTAssertTrue(model.tasks.isEmpty)
+        XCTAssertTrue(model.browserTakeovers.isEmpty)
+        XCTAssertTrue(model.executions.tasks.isEmpty)
     }
 }

@@ -94,6 +94,7 @@ public struct DASHRepresentation: Equatable, Sendable {
     public let contentKind: DASHContentKind
     public let initialization: DASHInitializationSegment?
     public let segments: [DASHMediaSegment]
+    public let frameRate: Double?
 
     public init(
         id: String,
@@ -104,7 +105,8 @@ public struct DASHRepresentation: Equatable, Sendable {
         codecs: String? = nil,
         contentKind: DASHContentKind = .unknown,
         initialization: DASHInitializationSegment? = nil,
-        segments: [DASHMediaSegment] = []
+        segments: [DASHMediaSegment] = [],
+        frameRate: Double? = nil
     ) {
         self.id = id
         self.bandwidth = bandwidth
@@ -115,6 +117,7 @@ public struct DASHRepresentation: Equatable, Sendable {
         self.contentKind = contentKind
         self.initialization = initialization
         self.segments = segments
+        self.frameRate = frameRate
     }
 }
 
@@ -182,6 +185,9 @@ public struct DASHParser: Sendable {
                     let height = try representation.attributes["height"].map(parseInt)
                     let mimeType = representation.attributes["mimeType"] ?? adaptationMime
                     let codecs = representation.attributes["codecs"] ?? adaptationCodecs
+                    let frameRate = Self.parseFrameRate(
+                        representation.attributes["frameRate"] ?? adaptation.attributes["frameRate"]
+                    )
                     let kind = contentKind(
                         contentType: representation.attributes["contentType"] ?? adaptation.attributes["contentType"],
                         mimeType: mimeType
@@ -199,7 +205,8 @@ public struct DASHParser: Sendable {
                         baseURL: representationBase,
                         segmentTemplate: template,
                         segmentList: list,
-                        presentationDuration: duration
+                        presentationDuration: duration,
+                        frameRate: frameRate
                     )
                     representations.append(resolved)
                     guard representations.count <= 200 else {
@@ -223,7 +230,8 @@ public struct DASHParser: Sendable {
         baseURL: URL,
         segmentTemplate: DASHXMLNode?,
         segmentList: DASHXMLNode?,
-        presentationDuration: Double?
+        presentationDuration: Double?,
+        frameRate: Double? = nil
     ) throws -> DASHRepresentation {
         if let segmentList {
             let initialization = try segmentList.firstChild(named: "Initialization").map {
@@ -262,7 +270,8 @@ public struct DASHParser: Sendable {
                 codecs: codecs,
                 contentKind: contentKind,
                 initialization: initialization,
-                segments: segments
+                segments: segments,
+                frameRate: frameRate
             )
         }
         guard let segmentTemplate else { throw DASHParserError.missingSegmentTemplate }
@@ -367,8 +376,27 @@ public struct DASHParser: Sendable {
             codecs: codecs,
             contentKind: contentKind,
             initialization: initialization,
-            segments: segments
+            segments: segments,
+            frameRate: frameRate
         )
+    }
+
+    /// DASH `frameRate` is an integer or a fraction ("30000/1001"); a
+    /// non-positive or malformed value degrades to nil (slot omitted).
+    private static func parseFrameRate(_ value: String?) -> Double? {
+        guard let value, !value.isEmpty else { return nil }
+        let pieces = value.split(separator: "/", omittingEmptySubsequences: false)
+        let numbers = pieces.compactMap { Double($0) }
+        guard numbers.count == pieces.count, numbers.allSatisfy({ $0.isFinite }) else { return nil }
+        let result: Double
+        if numbers.count == 2, numbers[1] > 0 {
+            result = numbers[0] / numbers[1]
+        } else if numbers.count == 1 {
+            result = numbers[0]
+        } else {
+            return nil
+        }
+        return result.isFinite && result > 0 ? result : nil
     }
 
     private func timelineEntries(

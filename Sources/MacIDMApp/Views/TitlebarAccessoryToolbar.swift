@@ -112,10 +112,11 @@ struct TitlebarAccessoryToolbar: NSViewRepresentable {
     }
 }
 
-/// Bezel-less icon button for the titlebar row. Color-only hover affordance;
-/// semantic actions supply success, warning or danger while neutral actions
-/// keep the brand accent. Toggle buttons pass `isActive` so the icon stays
-/// tinted while the state they control is on.
+/// Bezel-less icon button for the titlebar row. Hover tints the icon and
+/// lays a soft rounded wash behind it; semantic actions supply success,
+/// warning or danger while neutral actions keep the brand accent. Toggle
+/// buttons pass `isActive` so the icon stays tinted while the state they
+/// control is on.
 private struct FlatIconButton: View {
     let title: LocalizedStringKey
     let systemImage: String
@@ -135,6 +136,10 @@ private struct FlatIconButton: View {
                         : Color.secondary.opacity(0.35)
                 )
                 .frame(width: 27, height: 24)
+                .background(
+                    RoundedRectangle(cornerRadius: AppTheme.cornerRadius)
+                        .fill(isHovering && isEnabled ? Color.primary.opacity(0.06) : Color.clear)
+                )
                 .contentShape(RoundedRectangle(cornerRadius: AppTheme.cornerRadius))
         }
         .buttonStyle(.plain)
@@ -142,6 +147,7 @@ private struct FlatIconButton: View {
         .onHover { hovering in
             isHovering = hovering
         }
+        .quickAnimation(value: isHovering)
         .pointerCursorOnHover()
         .help(title)
     }
@@ -166,8 +172,12 @@ private struct TitlebarLeadingControls: View {
     let toggleColumn: (String) -> Void
     @State private var isColumnPopoverShown = false
 
+    /// Groups: [sidebar] [add] | [task controls] | [windows and view],
+    /// separated by a wider gap than the 2 pt inside a group.
+    private static let groupSpacing: CGFloat = 10
+
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: Self.groupSpacing) {
             FlatIconButton(
                 title: isSidebarVisible ? "隐藏左侧筛选栏" : "显示左侧筛选栏",
                 systemImage: "sidebar.leading",
@@ -175,29 +185,40 @@ private struct TitlebarLeadingControls: View {
             ) {
                 isSidebarVisible.toggle()
             }
-            FlatIconButton(title: "添加", systemImage: "plus", action: onAdd)
-            FlatIconButton(
-                title: "继续", systemImage: "play.fill", hoverColor: AppTheme.success,
-                isEnabled: canResume(),
-                action: onResume
-            )
-            FlatIconButton(
-                title: "暂停", systemImage: "pause.fill", hoverColor: AppTheme.warning,
-                isEnabled: canPause(),
-                action: onPause
-            )
-            FlatIconButton(
-                title: "取消", systemImage: "xmark", hoverColor: AppTheme.danger,
-                isEnabled: canCancel(),
-                action: onCancel
-            )
-            FlatIconButton(
-                title: "移除", systemImage: "trash", hoverColor: AppTheme.danger,
-                isEnabled: canRemove(),
-                action: onRequestRemoval
-            )
-            FlatIconButton(title: "设置", systemImage: "gearshape", action: onPresentSettings)
-            columnPickerButton
+            // The window's single primary control (product-spec §4.0). The
+            // 24 pt capsule stays inside the fixed accessory height, so the
+            // titlebar does not grow.
+            AccentCapsuleButton(title: String(localized: "添加"), action: onAdd)
+                .help("添加")
+            HStack(spacing: 2) {
+                FlatIconButton(
+                    title: "继续", systemImage: "play.fill", hoverColor: AppTheme.success,
+                    isEnabled: canResume(),
+                    action: onResume
+                )
+                FlatIconButton(
+                    title: "暂停", systemImage: "pause.fill", hoverColor: AppTheme.warning,
+                    isEnabled: canPause(),
+                    action: onPause
+                )
+                FlatIconButton(
+                    title: "取消", systemImage: "xmark", hoverColor: AppTheme.danger,
+                    isEnabled: canCancel(),
+                    action: onCancel
+                )
+                FlatIconButton(
+                    title: "移除", systemImage: "trash", hoverColor: AppTheme.danger,
+                    isEnabled: canRemove(),
+                    action: onRequestRemoval
+                )
+            }
+            HStack(spacing: 2) {
+                FlatIconButton(title: "调度器", systemImage: "clock.arrow.circlepath") {
+                    SchedulerWindowPresenter.shared.show(model: model)
+                }
+                FlatIconButton(title: "设置", systemImage: "gearshape", action: onPresentSettings)
+                columnPickerButton
+            }
         }
         // AppKit parks the leading accessory right after the traffic-light
         // cluster's DEFAULT position. TrafficLightAligner moves the cluster
@@ -208,12 +229,36 @@ private struct TitlebarLeadingControls: View {
     }
 
     private var columnPickerButton: some View {
-        FlatIconButton(title: "显示或隐藏列表列", systemImage: "tablecells") {
+        FlatIconButton(
+            title: "显示或隐藏列表列",
+            systemImage: model.settings.useRichTaskRows ? "rectangle.grid.1x2" : "tablecells",
+            isActive: model.settings.useRichTaskRows
+        ) {
             isColumnPopoverShown.toggle()
         }
         .popover(isPresented: $isColumnPopoverShown, arrowEdge: .bottom) {
             List {
+                Button {
+                    model.settings.useRichTaskRows.toggle()
+                } label: {
+                    HStack {
+                        Image(
+                            systemName: model.settings.useRichTaskRows
+                                ? "checkmark.square.fill" : "square"
+                        )
+                        .foregroundStyle(
+                            model.settings.useRichTaskRows
+                                ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
+                        Text("富行视图（行内操作）")
+                    }
+                }
+                .buttonStyle(.plain)
+                .pointerCursorOnHover()
+
+                Divider()
+
                 ForEach(Self.allColumns, id: \.id) { column in
+                    let columnDisabled = column.id == "filename" || model.settings.useRichTaskRows
                     Button {
                         toggleColumn(column.id)
                     } label: {
@@ -229,17 +274,17 @@ private struct TitlebarLeadingControls: View {
                         }
                     }
                     .buttonStyle(.plain)
-                    .disabled(column.id == "filename")
-                    .pointerCursorOnHover(isEnabled: column.id != "filename")
+                    .disabled(columnDisabled)
+                    .pointerCursorOnHover(isEnabled: !columnDisabled)
                 }
             }
-            .frame(width: 180, height: 240)
+            .frame(width: 200, height: 276)
         }
     }
 
     private static let allColumns: [(id: String, title: LocalizedStringKey)] = [
-        ("filename", "文件名"), ("size", "大小"), ("status", "状态"),
-        ("speed", "速度"), ("duration", "下载耗时"), ("date", "日期"), ("progress", "进度"),
+        ("filename", "文件名"), ("size", "大小"), (TaskTableColumnID.statusProgress, "状态"),
+        ("speed", "速度"), ("duration", "下载耗时"), ("date", "日期"),
     ]
 }
 

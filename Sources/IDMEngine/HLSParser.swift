@@ -38,6 +38,7 @@ public struct HLSVariant: Equatable, Sendable {
     public let audioGroup: String?
     public let videoGroup: String?
     public let subtitlesGroup: String?
+    public let frameRate: Double?
 
     public init(
         url: URL,
@@ -48,7 +49,8 @@ public struct HLSVariant: Equatable, Sendable {
         codecs: String? = nil,
         audioGroup: String? = nil,
         videoGroup: String? = nil,
-        subtitlesGroup: String? = nil
+        subtitlesGroup: String? = nil,
+        frameRate: Double? = nil
     ) {
         self.url = url
         self.bandwidth = bandwidth
@@ -59,6 +61,7 @@ public struct HLSVariant: Equatable, Sendable {
         self.audioGroup = audioGroup
         self.videoGroup = videoGroup
         self.subtitlesGroup = subtitlesGroup
+        self.frameRate = frameRate
     }
 }
 
@@ -266,7 +269,9 @@ public struct HLSParser: Sendable {
                         codecs: attributes["CODECS"],
                         audioGroup: attributes["AUDIO"],
                         videoGroup: attributes["VIDEO"],
-                        subtitlesGroup: attributes["SUBTITLES"]
+                        subtitlesGroup: attributes["SUBTITLES"],
+                        frameRate: attributes["FRAME-RATE"].flatMap(Double.init)
+                            .flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
                     ))
             } else if line.hasPrefix("#EXT-X-MEDIA:") {
                 let attributes = try attributes(from: line, tag: "#EXT-X-MEDIA")

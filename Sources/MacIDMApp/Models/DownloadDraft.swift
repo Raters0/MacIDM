@@ -105,6 +105,13 @@ struct DownloadMediaOption: Equatable, Identifiable, Sendable {
     let backend: DownloadBackend
     let estimatedSize: Int64?
     let duration: Double?
+    /// Vertical resolution when the source exposes it; drives the remembered
+    /// quality preference match. nil for audio-only and unknown-size options.
+    let height: Int?
+    let frameRate: Double?
+    /// Media segment count (HLS EXTINF / DASH video+audio segments); nil when
+    /// the source does not expose it — the UI omits the slot instead.
+    let segmentCount: Int?
     /// True when `estimatedSize` came from a direct Content-Length probe
     /// (MediaSizeProbe) rather than a bandwidth×duration estimate, so the
     /// UI can show it without the "approximate" marker.
@@ -122,6 +129,9 @@ struct DownloadMediaOption: Equatable, Identifiable, Sendable {
         backend: DownloadBackend = .native,
         estimatedSize: Int64? = nil,
         duration: Double? = nil,
+        height: Int? = nil,
+        frameRate: Double? = nil,
+        segmentCount: Int? = nil,
         sizeProbed: Bool = false
     ) {
         self.url = url
@@ -135,6 +145,9 @@ struct DownloadMediaOption: Equatable, Identifiable, Sendable {
         self.backend = backend
         self.estimatedSize = estimatedSize
         self.duration = duration
+        self.height = height
+        self.frameRate = frameRate
+        self.segmentCount = segmentCount
         self.sizeProbed = sizeProbed
     }
 
@@ -152,6 +165,9 @@ struct DownloadMediaOption: Equatable, Identifiable, Sendable {
             backend: backend,
             estimatedSize: size,
             duration: duration,
+            height: height,
+            frameRate: frameRate,
+            segmentCount: segmentCount,
             sizeProbed: true
         )
     }

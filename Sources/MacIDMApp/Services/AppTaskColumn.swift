@@ -40,6 +40,7 @@ enum AppTaskColumn: Int32, CaseIterable {
     case selectedQuality
     case mediaWarning
     case rateLimitKbps
+    case siteCredentialId
     var sqlName: String {
         switch self {
         case .id: "id"
@@ -80,6 +81,7 @@ enum AppTaskColumn: Int32, CaseIterable {
         case .selectedQuality: "selected_quality"
         case .mediaWarning: "media_warning"
         case .rateLimitKbps: "rate_limit_kbps"
+        case .siteCredentialId: "site_credential_id"
         }
     }
     static var selection: String { allCases.map(\.sqlName).joined(separator: ", ") }

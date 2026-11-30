@@ -53,6 +53,7 @@ curl -X POST http://127.0.0.1:7831/downloads -H "X-MacIDM-Token: $TOKEN" -H "Con
 - `filename` and `directory`: when omitted, the filename is inferred from the URL and the default download directory is used;
 - `start`: when omitted, follows the app automatic-start setting;
 - `parallel`: per-task concurrent request count from 1 to 64; when omitted, follows the app setting;
+- `siteCredentialID`: optional UUID of an existing site account. When omitted, the best exact-host/directory match is used. An unknown ID or an account whose scope does not match `url` is rejected without creating a task. Passwords are never accepted or returned by the API;
 - the response `taskID` can be used for later control; `destination` is the final save path.
 
 ### Control a task

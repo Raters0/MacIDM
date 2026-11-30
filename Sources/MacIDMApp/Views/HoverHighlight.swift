@@ -14,6 +14,8 @@ struct HoverHighlight: ViewModifier {
                         isHovering && !isActive
                             ? Color.primary.opacity(0.05) : Color.clear
                     )
+                    // Scoped to the hover fill so only the highlight fades.
+                    .quickAnimation(value: isHovering)
             )
             .onHover { hovering in
                 isHovering = hovering

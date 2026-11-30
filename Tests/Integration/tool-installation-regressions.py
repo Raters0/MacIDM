@@ -175,6 +175,41 @@ else: sys.stdout.buffer.write(data)
         self.assertFalse(source.exists())
         self.assertFalse(list(installed.parent.glob(".macidm-install.*")))
 
+    def test_success_terminates_stale_native_host_for_installed_bundle(self):
+        repo = self.directory / "repo"
+        script = repo / "scripts/install-debug-app.sh"
+        script.parent.mkdir(parents=True)
+        text = (ROOT / "scripts/install-debug-app.sh").read_text()
+        text = text.replace("#!/bin/bash\n", "#!/bin/bash\nenable -n kill\n", 1)
+        text = text.replace('lock_parent="$HOME/Library/Caches/MacidM"', 'lock_parent="$FIXTURE_DIR/lock"')
+        text = text.replace('legacy_default_destination="$HOME/Applications/MacIDM Debug.app"', 'legacy_default_destination="$FIXTURE_DIR/legacy/MacIDM Debug.app"')
+        text = text.replace('launch_services_register="/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"', 'launch_services_register="/usr/bin/true"')
+        script.write_text(text)
+
+        bundle = repo / ".build/debug/MacIDM.app"
+        executable(bundle / "Contents/MacOS/MacIDM", "#!/bin/bash\nexit 0\n")
+        (bundle / "Contents/Info.plist").write_bytes(plistlib.dumps({
+            "CFBundleIdentifier": "com.macidm.app", "CFBundleExecutable": "MacIDM",
+            "CFBundleDisplayName": "MacIDM", "MacIDMBuildDate": "fixture-build",
+        }))
+        executable(repo / "scripts/build-debug-app.sh", '#!/bin/bash\necho "$(cd "$(dirname "$0")/.." && pwd)/.build/debug/MacIDM.app"\n')
+
+        installed = self.directory / "installed/MacIDM.app"
+        installed.mkdir(parents=True)
+        kill_log = self.directory / "killed.log"
+        # 模拟两个 macidm-host 进程：99901 属于本次替换的目标 bundle，99902 属于其他目录。
+        executable(self.tools / "pgrep", '#!/bin/bash\nif [[ "$1" == "-x" && "$2" == "macidm-host" ]]; then printf "99901\\n99902\\n"; exit 0; fi\nexit 1\n')
+        executable(
+            self.tools / "ps",
+            f'#!/bin/bash\nif [[ "$2" == "99901" ]]; then echo "{installed}/Contents/MacOS/macidm-host chrome-extension://abc/"; exit 0; fi\nif [[ "$2" == "99902" ]]; then echo "/tmp/other/macidm-host chrome-extension://abc/"; exit 0; fi\nexit 1\n',
+        )
+        executable(self.tools / "kill", f'#!/bin/bash\necho "$*" >> "{kill_log}"\n')
+
+        self.env["MACIDM_DEBUG_INSTALL_DIRECTORY"] = str(installed.parent)
+        result = subprocess.run(["bash", str(script)], env=self.env, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(kill_log.read_text().strip(), "-TERM 99901")
+
 
 if __name__ == "__main__":
     unittest.main()

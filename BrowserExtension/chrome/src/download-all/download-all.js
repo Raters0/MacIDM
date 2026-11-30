@@ -143,10 +143,14 @@ function render() {
     title.textContent = item.text || filename(item.url);
     // Category icons match the App's seven categories, so the links page
     // is no longer plain text rows.
-    const icon = document.createElement("span");
-    icon.className = "link-icon";
-    const category = globalThis.MacIDMCategory?.categoryFor?.(item.url) ?? "other";
-    icon.innerHTML = globalThis.MacIDMCategory?.categoryIconSVG?.(category, 16) ?? "";
+    // Same file-type badge as the Popup and the in-page panel.
+    // HLS/DASH manifests become a video file in the App (same rule as
+    // categoryForCandidate), though the App's extension table has no m3u8/mpd.
+    const manifest = /^(m3u8|mpd)$/u.test(globalThis.MacIDMMediaUtils?.mediaExtension?.(item.url) || "");
+    const category = manifest ? "video" : globalThis.MacIDMCategory?.categoryFor?.(item.url) ?? "other";
+    const icon = globalThis.MacIDMCategory?.createCategoryBadge?.(document, category, 14)
+      ?? document.createElement("span");
+    icon.classList.add("link-icon");
     icon.title = t(globalThis.MacIDMCategory?.categoryLabelKey?.(category) ?? "common.category.other");
     const url = document.createElement("small");
     url.textContent = redactedURL(item.url);

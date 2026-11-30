@@ -28,6 +28,11 @@ export const DEFAULT_SETTINGS = Object.freeze({
   // Inline media preview inside the expanded candidate drawer (off by
   // default: it allocates a decoder per open preview).
   previewEnabled: false,
+  // Order inside one resolution of the quality list: "compatibility"
+  // (H.264 first, plays on any Mac) or "hardware" (codecs this Mac decodes
+  // in hardware first, smallest files first). Readers normalize through
+  // MacIDMMediaPresentation.normalizeQualityOrder; unknown -> compatibility.
+  qualityOrder: "compatibility",
   minimumBytes: 5 * 1024 * 1024,
   takeoverUnknownSize: false,
   extensions: [

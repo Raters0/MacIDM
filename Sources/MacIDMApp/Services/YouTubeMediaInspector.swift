@@ -237,7 +237,8 @@ struct YouTubeMediaInspector: MediaInspecting {
                     ),
                     estimatedSize: estimatedSize,
                     fileExtension: format.ext,
-                    duration: info.duration
+                    duration: info.duration,
+                    frameRate: format.fps
                 )
             }
 

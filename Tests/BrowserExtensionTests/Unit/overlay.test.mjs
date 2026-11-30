@@ -162,6 +162,7 @@ class FakeElement {
       replacement.parentNode = parent;
       if (parent.rootOwner) replacement.rootOwner = parent.rootOwner;
     }
+    this.parentNode = null;
   }
 
   get parentElement() {
@@ -310,7 +311,7 @@ function createShadowRoot(host) {
 
 let fakeDocument;
 
-function createEnv({ realScope = false } = {}) {
+function createEnv({ realScope = false, settings = undefined, navigator = undefined } = {}) {
   const documentElement = new FakeElement("html");
   documentElement._isDocumentRoot = true;
   fakeDocument = {
@@ -369,8 +370,18 @@ function createEnv({ realScope = false } = {}) {
   // Capture the chrome.runtime.onMessage subscription so tests can push
   // service-worker events such as authorization changes.
   const messageListeners = [];
+  // Optional chrome.storage.local stub (quality-order setting): absent by
+  // default so the existing cases keep running without storage.
+  const storageListeners = [];
+  const storage = settings === undefined
+    ? undefined
+    : {
+        local: { get: async (key) => (key === "settings" ? { settings } : {}) },
+        onChanged: { addListener(listener) { storageListeners.push(listener); } },
+      };
 
   const context = vm.createContext({
+    ...(navigator ? { navigator } : {}),
     HTMLMediaElement,
     document: fakeDocument,
     location: { href: "https://example.com/watch", search: "" },
@@ -400,6 +411,7 @@ function createEnv({ realScope = false } = {}) {
     clearTimeout,
     console,
     chrome: {
+      ...(storage ? { storage } : {}),
       runtime: {
         onMessage: {
           addListener(listener) {
@@ -487,6 +499,10 @@ function createEnv({ realScope = false } = {}) {
     /// panel's onMessage subscriber.
     emit(message) {
       for (const listener of messageListeners) listener(message);
+    },
+    /// Simulate chrome.storage.onChanged for the settings object.
+    changeSettings(newValue) {
+      for (const listener of storageListeners) listener({ settings: { newValue } }, "local");
     },
     async flush(ms = 20) {
       await new Promise((resolve) => setTimeout(resolve, ms));
@@ -1872,8 +1888,9 @@ test("viewport-overflowing modal player keeps a clamped FAB instead of hiding", 
   const overflowHost = hosts[hosts.length - 1];
   assert.notEqual(overflowHost.style.display, "none", "viewport-covering player keeps its FAB");
   // The button clamps to the viewport's right edge instead of parking
-  // off-screen at the anchor's real (overflowing) right edge.
-  assert.equal(Number.parseFloat(overflowHost.style.left), 1286);
+  // off-screen at the anchor's real (overflowing) right edge; the host sits
+  // 1px past the edge so the count badge (5px past the FAB) stays visible.
+  assert.equal(Number.parseFloat(overflowHost.style.left), 1281);
 });
 
 test("fixed site header owning the outside band falls the FAB back inside", async () => {
@@ -2181,4 +2198,220 @@ test("inspection backfills the main-row duration slot and survives candidate reb
     await env.flush(50);
   }
   assert.match(metaOf(), /08:12/, "candidate 重建后主行时长槽不丢");
+});
+
+const GROUPED_YOUTUBE_VARIANTS = [
+  { url: "https://cdn.example/g1080av1#height=1080", itag: 399, width: 1920, height: 1080, codecs: "av01.0.08M.08", fps: 30, bandwidth: 2_500_000, label: "1080P", estimatedSize: 90_000_000 },
+  { url: "https://cdn.example/g1080avc#height=1080", itag: 137, width: 1920, height: 1080, codecs: "avc1.640028", fps: 30, bandwidth: 4_000_000, label: "1080P", estimatedSize: 150_000_000 },
+  { url: "https://cdn.example/g720#height=720", itag: 136, width: 1280, height: 720, codecs: "avc1.4d401f", fps: 30, label: "720P" },
+];
+
+function stubCodecFamily(env) {
+  // UI fixtures stub MacIDMMediaUtils; supply only the codec-family mapping.
+  env.context.MacIDMMediaUtils.codecFamily = (codecs) => (
+    String(codecs).startsWith("avc1") ? "H.264" : String(codecs).startsWith("av01") ? "AV1" : ""
+  );
+}
+
+const rowCells = (button) => button.childNodes.map((cell) => cell.className.split(" ")[0]);
+
+test("quality list groups same-resolution variants into an aligned grid without a 推荐 tag and submits the clicked variant unchanged", async () => {
+  const env = createEnv();
+  stubCodecFamily(env);
+  const watchURL = "https://www.youtube.com/watch?v=grp12345";
+  const shadow = await openExpandedYouTubePanel(env, watchURL, "grp12345", GROUPED_YOUTUBE_VARIANTS);
+  const panel = shadow.querySelector(".panel");
+  const groups = panel.querySelectorAll(".variant-group");
+  assert.equal(groups.length, 2, "1080P 与 720P 各一组");
+  assert.equal(groups[0].getAttribute("role"), "group");
+  assert.equal(groups[0].getAttribute("aria-label"), "1080P");
+  const buttons = panel.querySelectorAll("[data-macidm-btn-variant]");
+  assert.equal(buttons.length, 3, "分组不增删变体");
+  assert.equal(buttons[0].tagName, "BUTTON", "行仍是原生 button，保留键盘激活");
+  // Fixed grid: every row has the same five cells in the same order.
+  for (const button of buttons) {
+    assert.ok(button.classList.contains("v-row"));
+    assert.deepEqual(rowCells(button), ["v-res", "v-codec", "v-extras", "v-bitrate", "v-size"]);
+    assert.ok(!button.classList.contains("variant-alt"), "无备选行缩进");
+  }
+  assert.equal(buttons[0].querySelector(".v-res").textContent, "1080P", "分辨率写在组首行");
+  assert.equal(buttons[1].querySelector(".v-res").textContent, "", "组内其余行分辨率列留空但保留");
+  assert.equal(buttons[0].querySelector(".v-codec").textContent, "H.264", "兼容性优先：H.264 置首");
+  assert.equal(buttons[1].querySelector(".v-codec").textContent, "AV1");
+  assert.equal(buttons[0].querySelector(".v-bitrate").textContent, "4.0 Mbps");
+  assert.equal(buttons[0].querySelector(".v-size").textContent, "common.approxSize");
+  assert.deepEqual(buttons[0].querySelector(".v-extras").childNodes.map((chip) => chip.textContent), ["30fps"]);
+  // No recommendation anywhere: no chip, no class, no accessible-name suffix.
+  assert.equal(panel.querySelectorAll(".v-rec").length, 0);
+  for (const button of buttons) {
+    assert.ok(!button.textContent.includes("common.recommendedTag"));
+    assert.ok(!button.getAttribute("aria-label").includes("common.recommendedTag"));
+  }
+  assert.equal(buttons[0].getAttribute("aria-label"), "1080P · H.264 · 30fps · 4.0 Mbps · common.approxSize");
+  assert.equal(buttons[1].getAttribute("aria-label"), "1080P · AV1 · 30fps · 2.5 Mbps · common.approxSize", "其余行的可访问名称仍含分辨率");
+  // The flat label stays the submission/test hook.
+  assert.ok(buttons[1].getAttribute("data-macidm-variant-label"));
+
+  env.click(buttons[1]);
+  await env.flush();
+  const downloadMsg = env.sentMessages.find((m) => m.type === "media.download");
+  assert.ok(downloadMsg, "必须发送 media.download 消息");
+  assert.equal(downloadMsg.url, "https://cdn.example/g1080av1#height=1080", "提交的是被点击的变体");
+});
+
+function hardwareNavigator(efficientFamilies, gate = Promise.resolve()) {
+  return {
+    mediaCapabilities: {
+      async decodingInfo(config) {
+        await gate;
+        const family = config.video.contentType.match(/codecs="([a-z0-9]{4})/u)[1];
+        return { supported: true, powerEfficient: efficientFamilies.includes(family) };
+      },
+    },
+  };
+}
+
+test("quality order setting 按本机硬件解码: open list renders compatibility first, then re-sorts in place when the probe resolves", async () => {
+  let releaseProbe;
+  const gate = new Promise((resolve) => { releaseProbe = resolve; });
+  const env = createEnv({ settings: { qualityOrder: "hardware" }, navigator: hardwareNavigator(["av01", "avc1"], gate) });
+  stubCodecFamily(env);
+  const shadow = await openExpandedYouTubePanel(env, "https://www.youtube.com/watch?v=hw123456", "hw123456", GROUPED_YOUTUBE_VARIANTS);
+  const codecs = () => shadow.querySelector(".panel").querySelectorAll("[data-macidm-btn-variant]")
+    .map((button) => button.querySelector(".v-codec").textContent);
+  assert.deepEqual(codecs(), ["H.264", "AV1", "H.264"], "探测未完成时先按兼容性顺序渲染，不阻塞");
+  const panelBefore = shadow.querySelector(".panel");
+  const groupBefore = panelBefore.querySelector(".variant-group");
+  releaseProbe();
+  await env.flush();
+  assert.equal(shadow.querySelector(".panel"), panelBefore, "原位重排，不重建面板");
+  assert.deepEqual(codecs(), ["AV1", "H.264", "H.264"], "探测完成后原位重排：本机硬件解码的 AV1 置首");
+  const buttons = shadow.querySelector(".panel").querySelectorAll("[data-macidm-btn-variant]");
+  assert.equal(buttons[0].querySelector(".v-res").textContent, "1080P", "分辨率移到新的组首行");
+  assert.equal(buttons[1].querySelector(".v-res").textContent, "");
+  assert.ok(!groupBefore.isConnected, "旧分组被替换");
+  env.click(buttons[0]);
+  await env.flush();
+  const downloadMsg = env.sentMessages.find((m) => m.type === "media.download");
+  assert.equal(downloadMsg.url, "https://cdn.example/g1080av1#height=1080", "重排后点击仍提交对应变体");
+});
+
+test("quality order setting: unavailable mediaCapabilities keeps compatibility order; storage change applies without reload", async () => {
+  const env = createEnv({ settings: { qualityOrder: "hardware" } });
+  stubCodecFamily(env);
+  const shadow = await openExpandedYouTubePanel(env, "https://www.youtube.com/watch?v=nomc1234", "nomc1234", GROUPED_YOUTUBE_VARIANTS);
+  await env.flush();
+  const codecs = () => shadow.querySelector(".panel").querySelectorAll("[data-macidm-btn-variant]")
+    .map((button) => button.querySelector(".v-codec").textContent);
+  assert.deepEqual(codecs(), ["H.264", "AV1", "H.264"], "无 mediaCapabilities 时回落兼容性顺序");
+  env.changeSettings({ qualityOrder: "compatibility" });
+  await env.flush();
+  assert.ok(shadow.querySelector(".panel"), "设置变更后面板仍打开");
+  assert.deepEqual(codecs(), ["H.264", "AV1", "H.264"]);
+});
+
+test("quality order setting change from the Popup re-renders the open list with the cached hardware order", async () => {
+  const env = createEnv({ settings: {}, navigator: hardwareNavigator(["av01"]) });
+  stubCodecFamily(env);
+  const shadow = await openExpandedYouTubePanel(env, "https://www.youtube.com/watch?v=chg12345", "chg12345", GROUPED_YOUTUBE_VARIANTS);
+  const codecs = () => shadow.querySelector(".panel").querySelectorAll("[data-macidm-btn-variant]")
+    .map((button) => button.querySelector(".v-codec").textContent);
+  assert.deepEqual(codecs(), ["H.264", "AV1", "H.264"], "默认兼容性优先");
+  env.changeSettings({ qualityOrder: "hardware" });
+  await env.flush();
+  assert.deepEqual(codecs(), ["AV1", "H.264", "H.264"], "无需刷新页面即应用硬件解码顺序");
+});
+
+const categorySource = fs.readFileSync(
+  new URL("../../../BrowserExtension/chrome/src/shared/category.js", import.meta.url),
+  "utf8",
+);
+
+test("FAB count badge appears only for two or more element candidates and tracks updates", async () => {
+  const env = createEnv();
+  const one = [{ url: "https://cdn.example/a.mp4", format: "video", size: 10 }];
+  const two = [...one, { url: "https://cdn.example/b.mp4", format: "video", size: 20 }];
+  env.sync({ pageUrl: "https://example.com/watch", title: "Fixture", candidates: one });
+  await env.flush();
+  const badge = env.shadow().querySelector("[data-macidm-fab-badge]");
+  assert.ok(badge, "the badge lives inside the FAB template");
+  assert.equal(badge.getAttribute("aria-hidden"), "true", "the count is decorative");
+  assert.equal(badge.hidden, true, "a single candidate shows no badge");
+  assert.equal(badge.textContent, "");
+
+  env.sync({ pageUrl: "https://example.com/watch", title: "Fixture", candidates: two });
+  await env.flush();
+  assert.equal(badge.hidden, false);
+  assert.equal(badge.textContent, "2");
+  // The badge and the panel header count come from the same scoped list.
+  env.click(env.shadow().querySelector(".fab"));
+  assert.equal(env.shadow().querySelector(".panel").getAttribute("data-macidm-panel-count"), "2");
+
+  env.sync({ pageUrl: "https://example.com/watch", title: "Fixture", candidates: one });
+  await env.flush();
+  assert.equal(badge.hidden, true, "dropping back to one candidate hides it again");
+  // The FAB's accessible name is unchanged by the badge.
+  assert.equal(env.shadow().querySelector(".fab").getAttribute("aria-label"), "overlay.fabTitle");
+});
+
+test("FAB count badge ignores page candidates outside the element scope", async () => {
+  const env = createEnv();
+  env.sync({
+    pageUrl: "https://example.com/watch",
+    title: "Fixture",
+    candidates: [{ url: "https://cdn.example/a.mp4", format: "video", size: 10 }],
+  });
+  await env.flush();
+  // A page-wide candidate that is not one of this element's sources.
+  env.context.MacIDMOverlay.syncCandidates({
+    pageUrl: "https://example.com/watch",
+    title: "Fixture",
+    candidates: [
+      { url: "https://cdn.example/a.mp4", format: "video", size: 10 },
+      { url: "https://cdn.example/elsewhere.mp4", format: "video", size: 10 },
+    ],
+  });
+  await env.flush();
+  assert.equal(env.shadow().querySelector("[data-macidm-fab-badge]").hidden, true);
+});
+
+test("panel rows lead with a category badge and the open animation never replays on rebuilds", async () => {
+  const env = createEnv();
+  vm.runInContext(categorySource, env.context);
+  env.sync({
+    pageUrl: "https://example.com/watch",
+    title: "Fixture",
+    candidates: [
+      { url: "https://cdn.example/song.mp3", format: "audio", filenameHint: "song.mp3", size: 10 },
+      { url: "https://cdn.example/master.m3u8", format: "hls" },
+    ],
+  });
+  await env.flush();
+  const shadow = env.shadow();
+  env.click(shadow.querySelector(".fab"));
+  let panel = shadow.querySelector(".panel");
+  assert.ok(panel.classList.contains("entering"), "opening the panel animates it");
+  const audioRow = panel.querySelector('[data-macidm-item-url="https://cdn.example/song.mp3"]');
+  const audioBadge = audioRow.querySelector(".cat-badge");
+  assert.equal(audioBadge.getAttribute("data-cat"), "audio");
+  assert.equal(audioBadge.getAttribute("aria-hidden"), "true");
+  assert.ok(audioRow.classList.contains("has-badge"));
+  const hlsRow = panel.querySelector('[data-macidm-item-url="https://cdn.example/master.m3u8"]');
+  assert.equal(hlsRow.querySelector(".cat-badge").getAttribute("data-cat"), "video");
+  // The meta line no longer repeats the category glyph.
+  assert.equal(audioRow.querySelector(".meta-icon"), null);
+
+  // A candidate update rebuilds the panel in place without the animation.
+  env.sync({
+    pageUrl: "https://example.com/watch",
+    title: "Fixture",
+    candidates: [
+      { url: "https://cdn.example/song.mp3", format: "audio", filenameHint: "song.mp3", size: 99 },
+      { url: "https://cdn.example/master.m3u8", format: "hls" },
+    ],
+  });
+  await env.flush();
+  panel = shadow.querySelector(".panel");
+  assert.ok(panel, "the panel stays open");
+  assert.ok(!panel.classList.contains("entering"), "rebuilds do not replay the open animation");
 });

@@ -377,6 +377,10 @@ test("codecFamily maps known prefixes to family names and hides FourCC detail", 
   // Unknown codecs do not show FourCC; return an empty string and let the
   // caller omit the slot.
   assert.equal(mediaUtils.codecFamily("vp8"), "");
+  // X/Twitter HLS lists audio first; the video track still names the family,
+  // and an unknown video codec is not replaced by its audio track.
+  assert.equal(mediaUtils.codecFamily("mp4a.40.2,avc1.640020"), "H.264");
+  assert.equal(mediaUtils.codecFamily("vp8,opus"), "");
   assert.equal(mediaUtils.codecFamily(""), "");
   assert.equal(mediaUtils.codecFamily(null), "");
 });

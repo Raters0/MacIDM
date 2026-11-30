@@ -310,7 +310,7 @@ struct AppTaskStore: @unchecked Sendable {
                 in: database
             )
             let version = try schemaVersion(in: database)
-            if version > 16 { throw AppTaskStoreError.unsupportedSchema(version) }
+            if version > 17 { throw AppTaskStoreError.unsupportedSchema(version) }
             if version == 0 {
                 try execute(
                     """
@@ -352,7 +352,8 @@ struct AppTaskStore: @unchecked Sendable {
                         media_cid TEXT,
                         selected_quality INTEGER,
                         media_warning TEXT,
-                        rate_limit_kbps INTEGER
+                        rate_limit_kbps INTEGER,
+                        site_credential_id TEXT
                     );
                     CREATE INDEX IF NOT EXISTS tasks_created_at_index
                         ON tasks(created_at DESC);
@@ -380,7 +381,7 @@ struct AppTaskStore: @unchecked Sendable {
                         created_at REAL NOT NULL
                     );
                     DELETE FROM schema_migrations;
-                    INSERT INTO schema_migrations(version) VALUES (16);
+                    INSERT INTO schema_migrations(version) VALUES (17);
                     """,
                     in: database
                 )
@@ -572,6 +573,17 @@ struct AppTaskStore: @unchecked Sendable {
                     """,
                     in: database
                 )
+                migratedVersion = 16
+            }
+            if migratedVersion == 16 {
+                try execute(
+                    """
+                    ALTER TABLE tasks ADD COLUMN site_credential_id TEXT;
+                    DELETE FROM schema_migrations;
+                    INSERT INTO schema_migrations(version) VALUES (17);
+                    """,
+                    in: database
+                )
             }
         }
     }
@@ -746,6 +758,7 @@ struct AppTaskStore: @unchecked Sendable {
             .selectedQuality: .integer(task.selectedQuality.map { Int64($0) }),
             .mediaWarning: .text(task.mediaWarning?.rawValue),
             .rateLimitKbps: .integer(task.rateLimitKBps.map { Int64($0) }),
+            .siteCredentialId: .text(task.siteCredentialID?.uuidString.lowercased()),
         ]
         for column in AppTaskColumn.allCases {
             guard let value = values[column] else { throw AppTaskStoreError.invalidStoredTask("Missing task column") }
@@ -843,6 +856,8 @@ struct AppTaskStore: @unchecked Sendable {
         task.mediaWarning = columnText(statement, AppTaskColumn.mediaWarning.rawValue)
             .flatMap(AppTaskMediaWarning.init(rawValue:))
         task.rateLimitKBps = nullableInt64(statement, AppTaskColumn.rateLimitKbps.rawValue).map { Int($0) }
+        task.siteCredentialID = columnText(statement, AppTaskColumn.siteCredentialId.rawValue)
+            .flatMap(UUID.init(uuidString:))
         return task
     }
 

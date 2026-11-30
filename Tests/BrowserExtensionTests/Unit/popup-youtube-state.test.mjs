@@ -391,6 +391,14 @@ function isFirstRowAccordionOpen() {
 }
 
 /// 点击唯一的候选行并展开手风琴；已展开时不重复点击（再点会折叠）。
+// Quality rows with a known resolution render as the column grid (§5.7);
+// these tests care about the resolution and per-variant size cells.
+function resAndSize(option) {
+  if (!option.classList.contains("pv-row")) return option.textContent;
+  const text = (className) => option.children.find((child) => child.classList.contains(className))?.textContent ?? "";
+  return [text("pv-res"), text("pv-size")].filter(Boolean).join(" · ");
+}
+
 async function openFirstRowAccordion() {
   const row = mediaList.children[0];
   assert.ok(row, "候选行必须已渲染");
@@ -413,7 +421,7 @@ test("初始化后自动解析一次并落位终态快照，渲染完整标题�
   );
   const options = await openFirstRowAccordion();
   assert.ok(
-    options.some((option) => option.textContent === "1080P · 约 165.7 MB"),
+    options.some((option) => resAndSize(option) === "1080P · 约 165.7 MB"),
     "终态快照的画质必须渲染",
   );
   assert.ok(
@@ -453,7 +461,7 @@ test("同 videoId 仅参数变化且 payload.title 为空、新候选不带 vari
   assert.ok(isFirstRowAccordionOpen(), "同视频参数变化必须保留抽屉展开态");
   const options = await openFirstRowAccordion();
   assert.ok(
-    options.some((option) => option.textContent === "1080P · 约 165.7 MB"),
+    options.some((option) => resAndSize(option) === "1080P · 约 165.7 MB"),
     "快照 URL 与候选 URL 仅参数不同时，画质与终态仍正确显示",
   );
   // 点击画质选项提交：验证提交消息中的 pageTitle 保持完整标题
@@ -663,9 +671,9 @@ test("多规格 HLS 候选：展开后每个规格直接显示自身预估大小
 
   const options = await openFirstRowAccordion();
   assert.equal(options.length, 3, "渲染全部 3 个画质规格");
-  assert.equal(options[0].textContent, "1080P · 约 75 MB", "1080P 规格直接可见显示自身预估大小");
-  assert.equal(options[1].textContent, "720P · 约 37.5 MB", "720P 规格通过 bandwidth*duration 估算并可见显示自身大小");
-  assert.equal(options[2].textContent, "360P", "缺失估算的规格仅显示标签，绝不伪造大小");
+  assert.equal(resAndSize(options[0]), "1080P · 约 75 MB", "1080P 规格直接可见显示自身预估大小");
+  assert.equal(resAndSize(options[1]), "720P · 约 37.5 MB", "720P 规格通过 bandwidth*duration 估算并可见显示自身大小");
+  assert.equal(resAndSize(options[2]), "360P", "缺失估算的规格仅显示标签，绝不伪造大小");
 
   // 点击 720P 规格提交
   options[1].dispatch("click");
@@ -771,8 +779,8 @@ test("Bilibili / DASH 候选：展开后每个规格直接显示自身预估大�
 
   const options = await openFirstRowAccordion();
   assert.equal(options.length, 2);
-  assert.equal(options[0].textContent, "1080P · 约 120 MB", "Bilibili 1080P 规格显示自身估算大小");
-  assert.equal(options[1].textContent, "720P", "Bilibili 720P 无估算时仅显示规格名，不伪造");
+  assert.equal(resAndSize(options[0]), "1080P · 约 120 MB", "Bilibili 1080P 规格显示自身估算大小");
+  assert.equal(resAndSize(options[1]), "720P", "Bilibili 720P 无估算时仅显示规格名，不伪造");
 
   // 点击 1080P 规格提交
   options[0].dispatch("click");
@@ -785,7 +793,7 @@ test("Bilibili / DASH 候选：展开后每个规格直接显示自身预估大�
   assert.equal(lastDownload?.duration, 300);
 });
 
-test("Popup 候选行 DOM 结构与悬浮窗对齐：首行为 strong 标题，下接 meta 行包含 12px 分类图标与文本，无旧版 28px media-icon", async () => {
+test("Popup 候选行 DOM 结构与悬浮窗对齐：左侧分类徽章，首行为 strong 标题，下接 meta 文本，无旧版 28px media-icon", async () => {
   mediaQueue.push({
     ok: true,
     pageUrl: "https://example.com/video",
@@ -812,6 +820,16 @@ test("Popup 候选行 DOM 结构与悬浮窗对齐：首行为 strong 标题，�
   });
   assert.equal(oldMediaIconFound, false, "不能存在旧版独立 28px media-icon");
 
+  // 左侧分类徽章（product-spec §4.0）：位于 media-content 之前，按分类着色，装饰性
+  const badgeIndex = row.children.findIndex((c) => c instanceof El && c.classList.contains("cat-badge"));
+  const contentIndex = row.children.findIndex((c) => c instanceof El && c.classList.contains("media-content"));
+  assert.ok(badgeIndex >= 0, "候选行必须包含分类徽章");
+  assert.ok(badgeIndex < contentIndex, "分类徽章位于标题左侧");
+  const badge = row.children[badgeIndex];
+  assert.equal(badge.getAttribute("data-cat"), "video");
+  assert.equal(badge.getAttribute("aria-hidden"), "true");
+  assert.ok(badge.innerHTML.includes("<svg"), "分类徽章包含 SVG 图标");
+
   // 检查 media-content
   const content = row.children.find((c) => c instanceof El && c.classList.contains("media-content"));
   assert.ok(content, "必须存在 media-content 容器");
@@ -821,13 +839,13 @@ test("Popup 候选行 DOM 结构与悬浮窗对齐：首行为 strong 标题，�
   assert.ok(firstChild instanceof El && firstChild.tagName === "STRONG", "media-content 首行必须是 STRONG 标题");
   assert.equal(firstChild.textContent, "DOM Structure Verification Video");
 
-  // 下方元数据行必须是 media-meta，且包含 meta-icon (12px) 与 meta-text
+  // 下方元数据行必须是 media-meta，分类图标已移到左侧徽章，不再重复
   const metaContainer = content.children[1];
   assert.ok(metaContainer instanceof El && metaContainer.classList.contains("media-meta"), "第二行必须是 media-meta");
-
-  const metaIcon = metaContainer.children.find((c) => c instanceof El && c.classList.contains("meta-icon"));
-  assert.ok(metaIcon, "media-meta 中必须包含 meta-icon");
-  assert.ok(metaIcon.innerHTML.includes("<svg"), "meta-icon 中包含 SVG 图标");
+  assert.ok(
+    !metaContainer.children.some((c) => c instanceof El && c.classList.contains("meta-icon")),
+    "media-meta 不再重复分类图标",
+  );
 
   const metaText = metaContainer.children.find((c) => c instanceof El && c.classList.contains("meta-text"));
   assert.ok(metaText, "media-meta 中必须包含 meta-text");
@@ -1128,4 +1146,152 @@ test("known size does not hide the spinner while metadata is still queued or run
     callbacks.onResult(result); finish([result]); await settle(50);
     assert.equal(mediaLoading.hidden,true);
   } finally { globalThis.MacIDMMediaMetadataProbe=previous; }
+});
+
+test("Popup 图片附段：媒体行在前，图片归入默认折叠的单个分组，行名中间省略保留扩展名", async () => {
+  const hash = (n) => `${String(n).repeat(8)}3f9a2c7d1e5b8a0c4d6e2f1a9b7c5d3e1f0a2b4c`;
+  mediaQueue.push({
+    ok: true,
+    pageUrl: "https://example.com/gallery",
+    title: "Gallery",
+    candidates: [
+      ...[1, 2, 3].map((n) => ({
+        url: `https://img.example.com/${hash(n)}.jpg`,
+        filenameHint: `${hash(n)}.jpg`,
+        fileExtension: "jpg",
+        mime: "image/jpeg",
+        size: 120_000,
+      })),
+      { url: "https://example.com/clip.mp4", filenameHint: "clip.mp4", fileExtension: "mp4", mime: "video/mp4" },
+    ],
+  });
+  refreshIntervalCallback();
+  await settle(350);
+
+  const children = mediaList.children;
+  const groupIndex = children.findIndex((c) => c instanceof El && c.classList.contains("image-group"));
+  assert.ok(groupIndex > 0, "图片分组存在且排在媒体行之后");
+  const group = children[groupIndex];
+  assert.equal(group.tagName, "DETAILS");
+  assert.equal(Boolean(group.open), false, "图片分组默认折叠");
+  const summary = group.children.find((c) => c instanceof El && c.tagName === "SUMMARY");
+  assert.ok(summary.textContent.endsWith("(3)"), `摘要显示图片数量: ${summary.textContent}`);
+  const titles = [];
+  group.walk((el) => { if (el instanceof El && el.tagName === "STRONG") titles.push(el.textContent); });
+  assert.equal(titles.length, 3, "展开后列出全部图片");
+  for (const title of titles) {
+    assert.ok(title.includes("…") && title.endsWith(".jpg"), `中间省略并保留扩展名: ${title}`);
+  }
+  // 视频行仍是主列表首行，不在分组内。
+  let videoInGroup = false;
+  group.walk((el) => { if (el instanceof El && el.tagName === "STRONG" && el.textContent.includes("clip")) videoInGroup = true; });
+  assert.equal(videoInGroup, false);
+});
+
+test("Popup 头部连接胶囊：状态类驱动圆点颜色，短文案随状态与语言更新，补救提示留在 tooltip", async () => {
+  const hostStatusLabel = elementFor("host-status-label");
+  const previousStatus = currentPopupStatus;
+  try {
+    currentPopupStatus = { connected: false, unreachableReason: "appNotRunning", takeoverEnabled: true };
+    // A language change re-runs refreshStatus; go through English so the
+    // switch to zh-CN is a real change whatever the previous test left.
+    for (const language of ["en", "zh-CN"]) {
+      languageSelect.value = language;
+      languageSelect.dispatch("change");
+      await settle(100);
+    }
+    assert.ok(hostStatus.classList.contains("offline"));
+    assert.ok(!hostStatus.classList.contains("online"));
+    assert.equal(hostStatusLabel.textContent, "未连接");
+    assert.equal(hostStatusLabel.getAttribute("data-i18n"), "popup.statusDisconnected");
+    assert.match(hostStatus.title, /打开 MacIDM/u, "补救方式保留在 tooltip");
+
+    currentPopupStatus = { connected: true, takeoverEnabled: true };
+    languageSelect.value = "en";
+    languageSelect.dispatch("change");
+    await settle(100);
+    assert.ok(hostStatus.classList.contains("online"));
+    assert.ok(!hostStatus.classList.contains("offline"));
+    assert.equal(hostStatusLabel.textContent, "Connected");
+    assert.equal(hostStatusLabel.getAttribute("data-i18n"), "popup.statusConnected");
+  } finally {
+    currentPopupStatus = previousStatus;
+    languageSelect.value = "zh-CN";
+    languageSelect.dispatch("change");
+    await settle(100);
+  }
+});
+
+// ---- 画质列表网格与画质排序设置（chrome-extension-spec §5.7） ----
+
+const qualityOrderSelect = elementFor("quality-order-select");
+
+async function openGroupedHlsDrawer(pageUrl) {
+  mediaQueue.push({
+    ok: true,
+    pageUrl,
+    title: "Grouped HLS",
+    candidates: [{
+      url: `${pageUrl}/master.m3u8`,
+      format: "hls",
+      filenameHint: "master.m3u8",
+      variants: [
+        { url: `${pageUrl}/1080-av1.m3u8`, width: 1920, height: 1080, codecs: "av01.0.08M.08", fps: 30, bandwidth: 2_500_000, duration: 120 },
+        { url: `${pageUrl}/1080-avc.m3u8`, width: 1920, height: 1080, codecs: "avc1.640028", fps: 60, bandwidth: 5_000_000, duration: 120 },
+        { url: `${pageUrl}/720-avc.m3u8`, width: 1280, height: 720, codecs: "avc1.4d401f", fps: 30 },
+      ],
+    }],
+  });
+  refreshIntervalCallback();
+  await settle(350);
+  return openFirstRowAccordion();
+}
+
+const cellText = (option, className) => {
+  let text = null;
+  option.walk((el) => {
+    if (text == null && el !== option && el.classList.contains(className)) text = el.textContent;
+  });
+  return text;
+};
+
+test("Popup 画质排序设置：默认兼容性优先，切换后写入 settings.qualityOrder 且保留其它设置", async () => {
+  assert.equal(qualityOrderSelect.value, "compatibility", "默认兼容性优先");
+  mockStorage.settings = { ...(mockStorage.settings ?? {}), previewEnabled: false };
+  qualityOrderSelect.value = "hardware";
+  qualityOrderSelect.dispatch("change");
+  await settle(20);
+  assert.equal(mockStorage.settings.qualityOrder, "hardware");
+  assert.equal(mockStorage.settings.language, "zh-CN", "不覆盖其它设置键");
+  qualityOrderSelect.value = "bogus";
+  qualityOrderSelect.dispatch("change");
+  await settle(20);
+  assert.equal(mockStorage.settings.qualityOrder, "compatibility", "未知值归一为兼容性优先");
+});
+
+test("Popup 画质列表：同分辨率多变体按固定列网格渲染，无「推荐」标签，可访问名称含分辨率、编码、码率与大小", async () => {
+  const options = await openGroupedHlsDrawer("https://example.com/grouped-hls");
+  assert.equal(options.length, 3, "分组不增删变体");
+  const columns = (option) => option.children.map((cell) => cell.className.split(" ")[0]);
+  for (const option of options) {
+    assert.ok(option.classList.contains("pv-row"));
+    assert.deepEqual(columns(option), ["pv-res", "pv-codec", "pv-extras", "pv-bitrate", "pv-size"]);
+    assert.equal(option.getAttribute("role"), "button");
+    assert.equal(option.getAttribute("tabindex"), "0");
+    assert.ok(!option.classList.contains("pv-opt-alt"), "无备选行缩进");
+    assert.ok(!option.textContent.includes("推荐"), "不再渲染推荐标签");
+    assert.ok(!String(option.getAttribute("aria-label")).includes("推荐"));
+  }
+  assert.equal(cellText(options[0], "pv-res"), "1080P");
+  assert.equal(cellText(options[1], "pv-res"), "", "组内其余行分辨率列留空");
+  assert.equal(cellText(options[0], "pv-codec"), "H.264", "兼容性优先：H.264 置首");
+  assert.equal(cellText(options[1], "pv-codec"), "AV1");
+  assert.equal(cellText(options[0], "pv-bitrate"), "5.0 Mbps");
+  assert.equal(cellText(options[0], "pv-size"), "约 75 MB");
+  assert.equal(options[0].getAttribute("aria-label"), "1080P · H.264 · 60fps · 5.0 Mbps · 约 75 MB");
+  assert.equal(options[1].getAttribute("aria-label"), "1080P · AV1 · 30fps · 2.5 Mbps · 约 37.5 MB");
+
+  options[1].dispatch("click");
+  const lastDownload = sent.filter((m) => m.type === "media.download").pop();
+  assert.equal(lastDownload?.url, "https://example.com/grouped-hls/1080-av1.m3u8", "提交被点击的变体");
 });

@@ -87,6 +87,7 @@ export class TakeoverController {
     profileIDProvider,
     requestContextProvider,
     nonGetURLProvider,
+    takeoverSkipProvider,
     notifier,
     ...options
   }) {
@@ -100,19 +101,25 @@ export class TakeoverController {
     // non-GET requests. When a download's URL is present, takeover is skipped
     // because the App would replay the URL with GET and lose the POST body.
     this.nonGetURLProvider = nonGetURLProvider ?? (() => new Set());
+    this.takeoverSkipProvider = takeoverSkipProvider ?? (() => false);
     // Optional user-facing toast ("Handed over to MacIDM"); tests omit it.
     this.notifier = notifier ?? null;
     this.active = new Set();
+    // 记录已明确退回给浏览器接管/放弃的 downloadId，防止 Chrome 后续触发
+    // downloads.onChanged（文件名/大小/状态更新）时反复重入 handleCreated。
+    this.handedBackIds = new Set();
     this.pendingMutation = Promise.resolve();
     // reasonCode -> last Date.now() a notification was fired for that code.
     // Bounded by the throttle window; entries are pruned lazily on read.
     this.skipNotificationAt = new Map();
     this.clock = options?.clock ?? (() => Date.now());
+    this.modifierSettleDelayMs = options?.modifierSettleDelayMs ?? 0;
   }
 
   async handleCreated(item, explicit = false, recovery = false) {
     if (!item) return;
     if (this.active.has(item.id)) return;
+    if (!explicit && !recovery && this.handedBackIds.has(item.id)) return;
     if (item.state && item.state !== "in_progress") return;
     const downloadURL = item.finalUrl || item.url;
     if (!isHttpURL(downloadURL)) {
@@ -126,6 +133,13 @@ export class TakeoverController {
       if (!explicit && !recovery) {
         this.notifySkipped(item, "unsupported-scheme");
       }
+      return;
+    }
+    if (!explicit && !recovery && this.modifierSettleDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, this.modifierSettleDelayMs));
+    }
+    if (!explicit && !recovery && this.takeoverSkipProvider(item)) {
+      await this.applyDownloadUIVisibility(true);
       return;
     }
     // a POST-triggered download cannot be replayed with GET. If the
@@ -159,6 +173,7 @@ export class TakeoverController {
     // download only after it completes so two concurrent download events
     // cannot both pass the old has-then-add window.
     if (this.active.has(item.id)) return;
+    if (!explicit && !recovery && this.handedBackIds.has(item.id)) return;
 
     this.active.add(item.id);
     let browserPaused = false;
@@ -183,6 +198,7 @@ export class TakeoverController {
         if (item.paused !== true) {
           // Pause failed and this is not a download already paused in the
           // recovery path: do not take over (spec §5.2).
+          if (!explicit) this.markBrowserHandedBack(item.id);
           this.notifyTakeoverResult(false, item, new ProtocolError("TAKEOVER_FAILED", t("takeover.pauseFailed"), false));
           await this.forget(item.id);
           return;
@@ -246,6 +262,7 @@ export class TakeoverController {
       // The user dismissed the MacIDM confirmation choosing to also cancel the
       // paused browser download: cancel + erase it here instead of resuming.
       if (error?.code === "TAKEOVER_USER_CANCELLED_BROWSER") {
+        this.markBrowserHandedBack(item.id);
         keepRecoveryMarker = true;
         await this.markPhase(item.id, "userCancelPending");
         try {
@@ -258,6 +275,11 @@ export class TakeoverController {
         return;
       }
       if (!taskCreated) {
+        // 接管未创建 App 任务并退回浏览器续传时，记住该 downloadId，
+        // 避免 Chrome 随后上报文件名/字节数/状态变化时反复重入接管与唤醒流程。
+        if (!explicit) {
+          this.markBrowserHandedBack(item.id);
+        }
         // The App did not acknowledge creating a task (timeout, disconnect,
         // or invalid response). Abandon any partial task the App may have
         // created before the timeout, then resume the download — it was only
@@ -402,6 +424,7 @@ export class TakeoverController {
 
   async handleChanged(downloadId, changeInfo = {}) {
     if (!Number.isInteger(downloadId) || downloadId < 0) return;
+    if (this.handedBackIds.has(downloadId)) return;
     if (
       !["filename", "finalUrl", "totalBytes", "mime", "state"].some(
         (field) => Object.prototype.hasOwnProperty.call(changeInfo, field),
@@ -520,6 +543,7 @@ export class TakeoverController {
   }
 
   async recoverAbandoned(entry, item) {
+    this.markBrowserHandedBack(entry.downloadId);
     await this.abandonTakeover(entry.downloadId, entry.idempotencyKey);
     if (item?.state === "in_progress" && item.paused === true) {
       if (!await this.safeResume(entry.downloadId)) {
@@ -633,6 +657,15 @@ export class TakeoverController {
       // Best-effort: another extension holding the flag down rejects a
       // re-enable; an old Chrome without the API degrades to the always
       // visible behaviour. Neither may fail the takeover flow.
+    }
+  }
+
+  markBrowserHandedBack(downloadId) {
+    if (!Number.isInteger(downloadId) || downloadId < 0) return;
+    this.handedBackIds.add(downloadId);
+    if (this.handedBackIds.size > 256) {
+      const oldest = this.handedBackIds.values().next().value;
+      this.handedBackIds.delete(oldest);
     }
   }
 

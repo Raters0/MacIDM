@@ -13,13 +13,14 @@ extension AppModel {
         _ command: MonitorHTTPServer.AgentCommand
     ) async -> MonitorHTTPServer.AgentResponse {
         switch command {
-        case .addDownload(let url, let filename, let directory, let start, let parallel):
+        case .addDownload(let url, let filename, let directory, let start, let parallel, let siteCredentialID):
             return await agentAddDownload(
                 urlString: url,
                 filename: filename,
                 directory: directory,
                 start: start,
-                parallel: parallel
+                parallel: parallel,
+                siteCredentialID: siteCredentialID
             )
         case .pauseTask(let id):
             return agentTaskAction(id: id, action: "pause")
@@ -50,7 +51,8 @@ extension AppModel {
         filename: String?,
         directory: String?,
         start: Bool?,
-        parallel: Int?
+        parallel: Int?,
+        siteCredentialID: String?
     ) async -> MonitorHTTPServer.AgentResponse {
         let trimmed = urlString.trimmingCharacters(in: .whitespacesAndNewlines)
         guard let url = URL(string: trimmed),
@@ -60,6 +62,24 @@ extension AppModel {
         else {
             return failure(String(localized: "无效的下载 URL（仅支持 http/https）"))
         }
+
+        let credentialID: UUID?
+        if let siteCredentialID {
+            guard let parsed = UUID(uuidString: siteCredentialID) else {
+                return failure(String(localized: "siteCredentialID 必须是有效的 UUID"))
+            }
+            credentialID = parsed
+        } else {
+            credentialID = siteCredentialStore.bestMatch(for: url)?.id
+        }
+        if let credentialID, siteCredentialStore.credential(id: credentialID, for: url) == nil {
+            return failure(SiteCredentialStoreError.credentialUnavailable.localizedDescription)
+        }
+        let requestContext = siteCredentialStore.requestContext(
+            for: url,
+            credentialID: credentialID,
+            existing: nil
+        )
 
         // YouTube page URLs must go through the yt-dlp extractor backend;
         // the native HTTP engine would only fetch the HTML shell.
@@ -73,7 +93,9 @@ extension AppModel {
         } else if isYouTubePage {
             // No browser page title exists on this path; ask yt-dlp for the
             // real video title so the finished file has a meaningful name.
+            let activityID = backgroundActivity.begin(.fetchingTitle, url: url)
             let title = await YouTubeMediaInspector().fetchTitle(url: url)
+            backgroundActivity.end(activityID)
             let stem = title?.isEmpty == false ? title! : String(localized: "YouTube 视频")
             resolvedFilename = InputValidator.safeFilename(stem + ".mp4")
         } else {
@@ -90,7 +112,8 @@ extension AppModel {
                         fileURLWithPath: settings.downloadDirectory, isDirectory: true
                     )
                     .appendingPathComponent("download"),
-                    maximumParallelRequests: settings.maximumParallelRequests
+                    maximumParallelRequests: settings.maximumParallelRequests,
+                    requestContext: requestContext
                 )
                 if let info = try? await browserProbe(probeRequest) {
                     probedName = DownloadNaming.suggestedFilename(
@@ -134,6 +157,7 @@ extension AppModel {
                 expectedSHA256: nil,
                 startImmediately: startImmediately,
                 sourceKind: sourceKind,
+                siteCredentialID: credentialID,
                 automaticRename: true,
                 backend: backend
             )

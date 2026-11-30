@@ -75,7 +75,25 @@ final class DownloadDraftWindowManager: NSObject, NSWindowDelegate, @unchecked S
             self?.coordinator.markSubmitted(windowID: ObjectIdentifier(window))
         }
         var relayout: (() -> Void)?
+        var reportedContentHeight: CGFloat?
         view.onLayoutChange = { relayout?() }
+        // The first fit at open time can only use the outside probe, which
+        // over-estimates the scroll view; the form's own report arrives a
+        // tick later and shrank the window visibly. Keep the window
+        // transparent until that first report (or a short fallback), fit it
+        // without animation, then reveal it.
+        var isRevealed = false
+        var fitImmediately: (() -> Void)?
+        view.onContentHeightChange = { [weak window] height in
+            reportedContentHeight = height
+            if isRevealed {
+                relayout?()
+            } else {
+                isRevealed = true
+                fitImmediately?()
+                window?.alphaValue = 1
+            }
+        }
         let hosting = NSHostingView(rootView: view.environmentObject(model).appThemedWindow(model.settings))
         window.contentView = hosting
 
@@ -92,11 +110,18 @@ final class DownloadDraftWindowManager: NSObject, NSWindowDelegate, @unchecked S
             // alone uses the root view's ideal width, where long paths and
             // labels don't wrap — producing a shorter height and visibly
             // shrinking the window on re-layout.
-            let probe = NSHostingController(rootView: hosting.rootView)
-            let size = probe.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude))
+            // Prefer the height the form reports about itself; the outside
+            // probe only covers the first fit before that report arrives.
+            let measured: CGFloat
+            if let reportedContentHeight {
+                measured = reportedContentHeight
+            } else {
+                let probe = NSHostingController(rootView: hosting.rootView)
+                let size = probe.sizeThatFits(in: NSSize(width: width, height: .greatestFiniteMagnitude))
+                measured = size.height.isFinite ? size.height : 600
+            }
             let ceiling = min(780, (NSScreen.main?.visibleFrame.height ?? 780) * 0.9)
-            let measured = size.height.isFinite ? size.height : 600
-            let height = min(max(measured, 480), ceiling)
+            let height = min(max(measured, 420), ceiling)
             guard abs(content.height - height) > 8 else { return }
             let newContent = NSRect(origin: .zero, size: NSSize(width: width, height: height))
             var frame = window.frameRect(forContentRect: newContent)
@@ -105,6 +130,7 @@ final class DownloadDraftWindowManager: NSObject, NSWindowDelegate, @unchecked S
             window.setFrame(frame, display: true, animate: animated)
         }
         fitHeight(animated: false)
+        fitImmediately = { fitHeight(animated: false) }
         // One runloop tick later: the SwiftUI state change behind the layout
         // event must settle before measuring, or the probe reads a transient
         // (too small) height and the window collapses.
@@ -131,8 +157,14 @@ final class DownloadDraftWindowManager: NSObject, NSWindowDelegate, @unchecked S
         // 保证这一步不会激活 App，因此主窗口的可见性与层级完全不受影响。
         // orderFrontRegardless 让面板即使 App 未激活（如 .accessory 菜单栏
         // 模式）也能浮在最上层；makeKeyAndOrderFront 让它直接接收键盘输入。
+        if !isRevealed { window.alphaValue = 0 }
         window.orderFrontRegardless()
         window.makeKeyAndOrderFront(nil)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak window] in
+            guard let window, window.alphaValue == 0 else { return }
+            isRevealed = true
+            window.alphaValue = 1
+        }
     }
 
     /// 焦点跟随的层级策略：用户点了别的应用/窗口 → 降回 .normal，于是其他

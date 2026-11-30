@@ -48,6 +48,8 @@ const TRIGGER = (url, downloadAs) =>
 const TAKEOVER_FILE = "/files/e2e-takeover.bin";
 
 const PAGES = {
+  "/modifier-page.html": (response) =>
+    sendPage(response, "modifiers", `<a id="file" href="${TAKEOVER_FILE}" download>Download fixture</a>`),
   "/anchor-page.html": (response) =>
     sendPage(response, "anchor", TRIGGER(TAKEOVER_FILE, "e2e-takeover.bin")),
   "/redirect-page.html": (response) =>

@@ -5,13 +5,21 @@
 //
 // Load-order invariant: this file must load before locale catalogs
 // (locale-zh-cn.js / locale-en.js), which must load before any consumer.
-// The manifest content_scripts order, the page <script> order, and the
-// service-worker import order all enforce this. Tests must import
-// i18n-access.js before importing modules that translate.
+// The page <script> order and the service-worker import order enforce this.
+// Tests must import i18n-access.js before importing modules that translate.
+//
+// Content scripts are the exception (chrome-extension-spec §4): the static
+// bootstrap loads only this core, and the page-UI loader injects just the
+// active catalog once a frame has media candidates. A context may therefore
+// hold a subset of the catalogs: a supported language without a registered
+// catalog is "pending" — the loader hook is asked for it and the current
+// language stays in effect until registerLocale delivers it, so a language
+// switch never flashes raw keys.
 //
 // Adding a language: create `locale-<id>.js`, register it below in
-// SUPPORTED_LANGUAGES, and wire it into manifest.json + popup.html +
-// download-all.html + i18n-access.js. No other call sites change:
+// SUPPORTED_LANGUAGES, and wire it into LOCALE_FILES in
+// background/content-script-files.js + popup.html + download-all.html +
+// i18n-access.js. No other call sites change:
 // system-language matching derives from the registered ids, and the
 // parity test picks up the new catalog automatically.
 (function installMacIDMI18n(global) {
@@ -33,6 +41,11 @@
   const listeners = new Set();
   let languageChoice = SYSTEM; // persisted user choice ("system" or locale id)
   let currentLanguage = DEFAULT_LANGUAGE;
+  // Language the persisted choice resolves to; differs from currentLanguage
+  // only while its catalog is still being loaded (content scripts).
+  let desiredLanguage = DEFAULT_LANGUAGE;
+  let localeLoader = null;
+  let initPromise = null;
 
   // Locales that registered before the core was installed (defensive; load
   // order normally prevents this).
@@ -44,6 +57,27 @@
   function registerLocale(id, messages) {
     if (!id || !messages || typeof messages !== "object") return;
     locales.set(id, Object.freeze({ ...messages }));
+    // A catalog requested by applyChoice (or the first catalog of the current
+    // language) arrived: switch to it and let consumers re-render.
+    if (id === desiredLanguage && id !== currentLanguage) {
+      currentLanguage = id;
+      notify();
+    } else if (id === currentLanguage) {
+      notify();
+    }
+  }
+
+  function isSupported(id) {
+    return SUPPORTED_LANGUAGES.some((entry) => entry.id === id);
+  }
+
+  function requestLocale(id) {
+    if (typeof localeLoader !== "function") return;
+    try {
+      localeLoader(id);
+    } catch {
+      // A failing loader leaves the current language in effect.
+    }
   }
 
   // Data-driven from SUPPORTED_LANGUAGES so a newly registered language
@@ -76,7 +110,7 @@
   }
 
   function resolveLanguage() {
-    if (languageChoice !== SYSTEM && locales.has(languageChoice)) return languageChoice;
+    if (languageChoice !== SYSTEM && isSupported(languageChoice)) return languageChoice;
     return browserLanguage() ?? DEFAULT_LANGUAGE;
   }
 
@@ -107,9 +141,15 @@
   }
 
   function applyChoice(choice) {
-    const next = choice === SYSTEM || locales.has(choice) ? choice : SYSTEM;
+    const next = choice === SYSTEM || isSupported(choice) ? choice : SYSTEM;
     languageChoice = next;
     const resolved = resolveLanguage();
+    desiredLanguage = resolved;
+    if (!locales.has(resolved)) {
+      requestLocale(resolved);
+      // Keep a usable catalog until the requested one registers.
+      if (locales.has(currentLanguage)) return;
+    }
     if (resolved !== currentLanguage) {
       currentLanguage = resolved;
       notify();
@@ -148,11 +188,18 @@
     }
   }
 
+  // Content scripts share one i18n instance between the bootstrap and the
+  // injected overlay: initialize (storage read + change listener) only once.
+  function initOnce() {
+    initPromise ??= init();
+    return initPromise;
+  }
+
   // choice: "system" or a supported locale id. Persists to storage.local
   // (shared settings object) and applies immediately in this context; other
   // contexts pick the change up via the storage.onChanged listener.
   async function setLanguage(choice) {
-    if (choice !== SYSTEM && !locales.has(choice)) {
+    if (choice !== SYSTEM && !isSupported(choice)) {
       throw new Error(`Unsupported language: ${choice}`);
     }
     if (storageAvailable()) {
@@ -173,10 +220,18 @@
     registerLocale,
     t,
     init,
+    initOnce,
     setLanguage,
     onChange,
     currentLanguage: () => currentLanguage,
     languageChoice: () => languageChoice,
+    // Supported language whose catalog this context still lacks, or null.
+    missingLocale: () => (locales.has(desiredLanguage) ? null : desiredLanguage),
+    hasLocale: (id) => locales.has(id),
+    // Hook called with a language id whose catalog must be loaded.
+    setLocaleLoader: (loader) => {
+      localeLoader = typeof loader === "function" ? loader : null;
+    },
     supportedLanguages: () => SUPPORTED_LANGUAGES.map((entry) => ({ ...entry })),
     // Copy of a registered catalog; used by the locale parity test.
     messagesFor: (id) => ({ ...(locales.get(id) ?? {}) }),

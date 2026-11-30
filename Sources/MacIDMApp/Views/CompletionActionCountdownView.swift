@@ -66,24 +66,31 @@ struct CompletionActionCountdownView: View {
     let action: SystemCompletionAction
 
     var body: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: AppTheme.Spacing.md) {
             Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 34))
+                .font(.system(size: 30))
                 .foregroundStyle(AppTheme.success)
-            Text("所有下载已完成")
-                .font(.headline)
-            Text(
-                "即将执行「\(action.title)」，剩余 \(model.completionCountdownSeconds ?? 0) 秒"
-            )
-            .font(.callout)
-            .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            VStack(spacing: AppTheme.Spacing.xs) {
+                Text("所有下载已完成")
+                    .font(AppTheme.Typography.title)
+                Text(
+                    "即将执行「\(action.title)」，剩余 \(model.completionCountdownSeconds ?? 0) 秒"
+                )
+                .font(AppTheme.Typography.body)
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+            }
+            .multilineTextAlignment(.center)
+            // Hairline, not filled: cancelling is the only choice here and
+            // must not read as confirming the pending action.
             Button("取消") {
                 model.cancelCompletionCountdown()
             }
             .buttonStyle(FlatHoverButtonStyle())
             .keyboardShortcut(.cancelAction)
         }
-        .padding(20)
+        .padding(AppTheme.Spacing.lg + 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

@@ -14,8 +14,10 @@
          cannot cross the content-script -> service-worker boundary, so the
          actual permission prompt must be triggered from this extension page. -->
     <main class="authorize-main">
-      <img src="../../icons/icon-128.png" alt="" class="authorize-icon">
-      <h1 data-i18n="authorize.title">授权站点 Cookie</h1>
+      <div class="authorize-head">
+        <img src="../../icons/icon-128.png" alt="" class="authorize-icon">
+        <h1 data-i18n="authorize.title">授权站点 Cookie</h1>
+      </div>
       <p class="authorize-desc" data-i18n="authorize.desc"></p>
       <p id="authorize-origin" class="authorize-origin"></p>
       <button id="authorize-grant" type="button" class="authorize-grant" data-i18n="authorize.grant">授权本站点 Cookie</button>

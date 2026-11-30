@@ -46,6 +46,24 @@ ensure_app_is_not_running() {
   fi
 }
 
+terminate_stale_native_hosts() {
+  local target_host="$destination/Contents/MacOS/macidm-host"
+  local backup_host="$backup/Contents/MacOS/macidm-host"
+  local host_pids="$1"
+  if [[ -z "$host_pids" ]]; then
+    return 0
+  fi
+  local pid command
+  while IFS= read -r pid; do
+    [[ -z "$pid" ]] && continue
+    command="$(ps -p "$pid" -o args= 2>/dev/null || true)"
+    if [[ "$command" == "$target_host" || "$command" == "$target_host "* \
+      || "$command" == "$backup_host" || "$command" == "$backup_host "* ]]; then
+      kill -TERM "$pid" >/dev/null 2>&1 || true
+    fi
+  done <<< "$host_pids"
+}
+
 ensure_app_is_not_running
 
 source_app="$(bash "$repository_root/scripts/build-debug-app.sh")"
@@ -92,11 +110,13 @@ if [[ "$(read_plist_value MacIDMBuildDate "$staged_app")" != "$source_build_date
   exit 1
 fi
 ensure_app_is_not_running
+previous_host_pids="$(pgrep -x macidm-host || true)"
 if [[ -e "$destination" ]]; then mv "$destination" "$backup"; fi
 replacing=true
 mv "$staged_app" "$destination"
 committed=true
 replacing=false
+terminate_stale_native_hosts "$previous_host_pids"
 rm -rf "$backup"
 
 # The installed bundle is the only user-facing app. Remove the

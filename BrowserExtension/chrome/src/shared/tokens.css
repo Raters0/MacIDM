@@ -1,38 +1,80 @@
 /* MacIDM extension design tokens. Mirrors the App's AppTheme
-   (Sources/MacIDMApp/Presentation/AppTheme.swift): flat, line-first look
-   with a desaturated palette and small radii. Keep the values below in sync
+   (Sources/MacIDMApp/Presentation/AppTheme.swift) and the "layered cards"
+   language of product-spec §4.0: solid surfaces separated by lightness,
+   cards with a soft fill instead of an outline, category colors for file
+   types only, status colors for status only. Keep the values below in sync
    with AppTheme; the overlay's Shadow DOM styles in content/overlay.js
    mirror these tokens inline because shadow roots cannot load this file. */
 
 :root {
   color-scheme: light dark;
 
-  /* Brand accent: the App's soft indigo (AppTheme.accent). */
-  --macidm-accent: #5b6cf0;
+  /* Brand accent (AppTheme.accent): #5B6CF0 light / #5F6BCB dark. */
+  --macidm-accent: light-dark(#5b6cf0, #5f6bcb);
   /* Interactive fill/outline pair, mirrors selectionFill / selectionOutline. */
-  --macidm-accent-soft: rgba(91, 108, 240, 0.1);
-  --macidm-accent-outline: rgba(91, 108, 240, 0.25);
-  /* Accent text on light surfaces needs a touch more contrast. */
-  --macidm-accent-text: light-dark(#4c5be0, #8b96f4);
+  --macidm-accent-soft: color-mix(in srgb, var(--macidm-accent) 10%, transparent);
+  --macidm-accent-outline: color-mix(in srgb, var(--macidm-accent) 25%, transparent);
+  /* Accent-colored text and links (AppTheme.accentText). */
+  --macidm-accent-text: light-dark(#4c5be0, #a0a6dc);
 
-  /* Semantic state colors (AppTheme.success / danger / warning). */
-  --macidm-success: #38ab78;
-  --macidm-danger: light-dark(#d33c41, #f0868a);
-  --macidm-warning: light-dark(#a16207, #e0a54b);
+  /* Status text colors (AppTheme.successText / dangerText / warningText),
+     contrast-checked on every surface below. */
+  --macidm-success-text: light-dark(#1f7a52, #7cc9a2);
+  --macidm-danger-text: light-dark(#c9353b, #f28b8f);
+  --macidm-warning-text: light-dark(#9a5b00, #e3aa55);
+  /* Legacy names kept as aliases so existing rules keep working. */
+  --macidm-success: var(--macidm-success-text);
+  --macidm-danger: var(--macidm-danger-text);
+  --macidm-warning: var(--macidm-warning-text);
 
-  /* Hairline separators are the primary section boundary, like the App. */
+  /* Surfaces: base (lists, popup body), sidebar-ish (bars, page chrome)
+     and the raised card fill. Elevated surfaces (menus, the in-page panel,
+     the page FAB) sit one step above the base in dark mode. */
+  --macidm-surface-base: light-dark(#ffffff, #1e1e1e);
+  --macidm-surface-sidebar: light-dark(#f5f5f7, #2a2a2c);
+  --macidm-surface-raised: light-dark(#f4f4f6, rgba(255, 255, 255, 0.05));
+  --macidm-surface-elevated: light-dark(#ffffff, #2c2c2e);
+  --macidm-text-primary: light-dark(#1d1d1f, #ececee);
+
+  /* Hairlines only separate rows and structural window edges. */
   --macidm-hairline: light-dark(rgba(15, 23, 42, 0.08), rgba(255, 255, 255, 0.08));
   --macidm-structural-hairline: light-dark(rgba(15, 23, 42, 0.18), rgba(255, 255, 255, 0.18));
 
-  /* Quiet secondary text and subdued fills. */
-  --macidm-text-secondary: light-dark(#64748b, #98a1b3);
+  /* Quiet secondary text and the neutral hover wash. */
+  --macidm-text-secondary: light-dark(#6e6e73, #98989f);
   --macidm-fill-subtle: light-dark(rgba(15, 23, 42, 0.05), rgba(255, 255, 255, 0.06));
   /* Neutral resting state (e.g. the connection dot before status loads). */
-  --macidm-neutral: light-dark(#cbd5e1, #475569);
+  --macidm-neutral: light-dark(#a1a1aa, #6b6b70);
 
-  /* Small radii only — the look is flat and linear, not bubbly. */
+  /* Category colors (AppTheme.categoryColor): file-type badges use the
+     color at 14% as the fill and the full color for the glyph. */
+  --macidm-cat-video: light-dark(#5b6cf0, #8e99f0);
+  --macidm-cat-audio: light-dark(#d9487d, #ee8aae);
+  --macidm-cat-image: light-dark(#1f9e8f, #5ccfc0);
+  --macidm-cat-document: light-dark(#2f86d6, #74b5f0);
+  --macidm-cat-archive: light-dark(#c27a12, #e6b15a);
+  --macidm-cat-application: light-dark(#8757e0, #b394f2);
+  --macidm-cat-other: light-dark(#7a7f8c, #a3a8b5);
+
+  /* Radii: controls 6, cards 10, panels/menus 12. */
   --macidm-radius: 6px;
-  --macidm-radius-card: 8px;
+  --macidm-radius-card: 10px;
+  --macidm-radius-panel: 12px;
+
+  /* Spacing scale 4 / 8 / 12 / 16 / 24. */
+  --macidm-space-1: 4px;
+  --macidm-space-2: 8px;
+  --macidm-space-3: 12px;
+  --macidm-space-4: 16px;
+  --macidm-space-5: 24px;
+
+  /* Motion: hover, selection and disclosure only; progress and list
+     updates never animate. Disabled under prefers-reduced-motion. */
+  --macidm-motion: 150ms ease-out;
 
   --macidm-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --macidm-motion: 0s linear; }
 }

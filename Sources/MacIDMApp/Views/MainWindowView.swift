@@ -48,6 +48,8 @@ struct MainWindowView: View {
     }
 
     @EnvironmentObject private var model: AppModel
+    /// Window undo manager: 「仅删除记录」 registers its undo step here.
+    @Environment(\.undoManager) private var undoManager
     @State private var activeSheet: ActiveSheet?
     @State private var isConfirmingRemoval = false
     @State private var pendingRemovalIDs: Set<UUID> = []
@@ -110,6 +112,11 @@ struct MainWindowView: View {
                             CGFloat(storedSidebarWidth) + sidebarDividerTranslation
                         ).rounded()
                     )
+                    // Sidebar surface layer (product-spec §4.0), painted on
+                    // the column itself so it reaches the column edges and
+                    // the window bottom regardless of the row count.
+                    .frame(maxHeight: .infinity)
+                    .background(AppTheme.surfaceSidebar)
 
                     sidebarDivider
                 }
@@ -185,18 +192,16 @@ struct MainWindowView: View {
                     },
                     onRequestRemoval: { requestRemoval(ids: model.selectedTaskIDs) },
                     onPresentSettings: { SettingsWindowPresenter.shared.show(model: model) },
+                    // Legacy `status` / `progress` menu ids both map onto the
+                    // merged column; toggling persists the migrated format.
                     isColumnVisible: { id in
-                        !model.settings.hiddenTableColumns.contains(id)
+                        TaskTableColumnLayout.isVisible(id, hiddenColumns: model.settings.hiddenTableColumns)
                     },
                     toggleColumn: { id in
-                        var hidden = model.settings.hiddenTableColumns
-                        if let index = hidden.firstIndex(of: id) {
-                            hidden.remove(at: index)
-                        } else {
-                            guard id != "filename" else { return }
-                            hidden.append(id)
+                        let hidden = TaskTableColumnLayout.toggling(id, in: model.settings.hiddenTableColumns)
+                        if hidden != model.settings.hiddenTableColumns {
+                            model.settings.hiddenTableColumns = hidden
                         }
-                        model.settings.hiddenTableColumns = hidden
                     }
                 )
             )
@@ -273,13 +278,11 @@ struct MainWindowView: View {
                 titleVisibility: .visible
             ) {
                 Button("仅删除记录", role: .destructive) {
-                    for id in pendingRemovalIDs { model.remove(id) }
+                    model.removeRecords(pendingRemovalIDs, undoManager: undoManager)
                     pendingRemovalIDs.removeAll()
                 }
                 Button("移到废纸篓", role: .destructive) {
-                    for id in pendingRemovalIDs {
-                        model.remove(id, fileRemoval: .moveToTrash)
-                    }
+                    model.removeRecords(pendingRemovalIDs, fileRemoval: .moveToTrash, undoManager: undoManager)
                     pendingRemovalIDs.removeAll()
                 }
                 Button("彻底删除", role: .destructive) {
@@ -458,13 +461,23 @@ struct MainWindowView: View {
 
     private var downloadListColumn: some View {
         VStack(alignment: .leading, spacing: 0) {
-            TaskTableView(
-                model: model,
-                synchronizer: model.tableSynchronizer,
-                appearance: taskTableAppearance,
-                requestPermanentFileDeletion: { requestPermanentFileDeletion(ids: $0) }
-            )
-            .equatable()
+            Group {
+                if model.settings.useRichTaskRows {
+                    RichTaskListView(
+                        model: model,
+                        synchronizer: model.tableSynchronizer,
+                        requestPermanentFileDeletion: { requestPermanentFileDeletion(ids: $0) }
+                    )
+                } else {
+                    TaskTableView(
+                        model: model,
+                        synchronizer: model.tableSynchronizer,
+                        appearance: taskTableAppearance,
+                        requestPermanentFileDeletion: { requestPermanentFileDeletion(ids: $0) }
+                    )
+                    .equatable()
+                }
+            }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .onChange(of: model.filteredTasks.map(\.id)) { ids in
                 // Selections pointing at rows filtered out of the current

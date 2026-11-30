@@ -1,6 +1,7 @@
 import AppKit
 import Foundation
 import IDMEngine
+import UniformTypeIdentifiers
 
 extension AppModel {
     /// How a task's local files are disposed of when its record is removed.
@@ -267,14 +268,18 @@ extension AppModel {
     /// cancelled and the execution task torn down before the record is
     /// removed, so a running download can be deleted in one step without a
     /// manual pause/cancel round trip.
-    func remove(_ id: UUID, fileRemoval: TaskFileRemoval = .keepFiles) {
-        guard let task = task(with: id) else { return }
+    /// Returns the files this call moved to the Trash (empty for every
+    /// other mode, and for a running task whose removal finishes later), so
+    /// undo can put them back.
+    @discardableResult
+    func remove(_ id: UUID, fileRemoval: TaskFileRemoval = .keepFiles) -> [TrashedFile] {
+        guard let task = task(with: id) else { return [] }
         if task.isCLIManaged {
             removeTerminalCLIRecord(id, fileRemoval: fileRemoval)
-            return
+            return []
         }
         if let execution = executions[id].task {
-            guard pendingRemovals.insert(id).inserted else { return }
+            guard pendingRemovals.insert(id).inserted else { return [] }
             executions[id].control?.cancel()
             execution.cancel()
             update(id) { $0.status = .cancelling }
@@ -286,7 +291,7 @@ extension AppModel {
                 self.pendingRemovals.remove(id)
                 self.remove(id, fileRemoval: fileRemoval)
             }
-            return
+            return []
         }
         if task.status.isActive {
             update(id) {
@@ -295,7 +300,7 @@ extension AppModel {
             }
             cleanUpExecution(id)
         }
-        disposeOfTaskFiles(for: task, mode: fileRemoval)
+        let trashedFiles = disposeOfTaskFiles(for: task, mode: fileRemoval)
         if selectedTaskID == id {
             selectedTaskID = nil
         }
@@ -324,6 +329,7 @@ extension AppModel {
         }
         tableSynchronizer.replaceAllLive(tasks)
         tryPersistOrPresentError()
+        return trashedFiles
     }
 
     /// Removes a terminal-state CLI mirror record (technical-spec §3.1.6):
@@ -361,8 +367,10 @@ extension AppModel {
     /// task status, to partial download artifacts — a paused/failed task may
     /// have a partially-written temp file, a sidecar, an HLS raw input, or a
     /// DASH pair directory occupying disk space. Missing files are skipped.
-    private func disposeOfTaskFiles(for task: AppTask, mode: TaskFileRemoval) {
-        guard mode != .keepFiles else { return }
+    @discardableResult
+    private func disposeOfTaskFiles(for task: AppTask, mode: TaskFileRemoval) -> [TrashedFile] {
+        guard mode != .keepFiles else { return [] }
+        var trashedFiles: [TrashedFile] = []
         var urls = Self.partialArtifactURLs(for: task)
         if task.status == .completed {
             urls.append(URL(fileURLWithPath: task.destinationPath))
@@ -373,7 +381,9 @@ extension AppModel {
                 continue
             case .moveToTrash:
                 do {
-                    try trashFile(url)
+                    if let trashedURL = try trashFile(url) {
+                        trashedFiles.append(TrashedFile(originalURL: url, trashedURL: trashedURL))
+                    }
                 } catch {
                     // The Trash can be unavailable (e.g. a volume without
                     // one); keeping the file is safer than silently
@@ -387,6 +397,7 @@ extension AppModel {
                 try? FileManager.default.removeItem(at: url)
             }
         }
+        return trashedFiles
     }
 
     /// Whether removing any of these tasks could also delete a local file or
@@ -427,6 +438,9 @@ extension AppModel {
         }
         let directory = URL(fileURLWithPath: settings.downloadDirectory, isDirectory: true)
         let destination = directory.appendingPathComponent(task.filename)
+        let credentialID = task.siteCredentialID.flatMap { id in
+            URL(string: task.sourceURL).flatMap { siteCredentialStore.credential(id: id, for: $0)?.id }
+        }
         do {
             try addDownload(
                 urlString: task.sourceURL,
@@ -435,6 +449,7 @@ extension AppModel {
                 expectedSHA256: task.expectedSHA256,
                 startImmediately: settings.autoStartDownloads,
                 sourceKind: task.sourceKind ?? .http,
+                siteCredentialID: credentialID,
                 automaticRename: true
             )
         } catch {
@@ -459,6 +474,40 @@ extension AppModel {
         guard let task = task(with: id) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(task.destinationPath, forType: .string)
+    }
+
+    func openSourcePage(_ id: UUID) {
+        guard let task = task(with: id), let url = task.sourcePageURL else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// Exports the redacted, task-scoped support bundle: a task summary plus
+    /// this task's ordinary-log lines. File names, paths, full URLs, and the
+    /// private log never enter the file.
+    func exportDiagnostics(_ id: UUID) {
+        guard let task = task(with: id) else { return }
+        let panel = NSSavePanel()
+        panel.title = String(localized: "导出诊断包")
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
+        panel.nameFieldStringValue =
+            "macidm-diagnostic-\(task.jobID)-\(formatter.string(from: Date())).log"
+        panel.allowedContentTypes = [.plainText]
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let report = TaskDiagnosticReport.make(
+            task: task,
+            logText: AppLogger.shared.readFullLog(),
+            appVersion: Self.appVersionString(),
+            bridgeStatus: browserBridgeStatus.title
+        )
+        do {
+            try report.write(to: url, atomically: true, encoding: .utf8)
+        } catch {
+            presentedError = PresentedError(
+                title: String(localized: "导出失败"),
+                message: error.localizedDescription
+            )
+        }
     }
 
     /// Space: pause everything pausable in the selection; when nothing is

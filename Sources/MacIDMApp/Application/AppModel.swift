@@ -28,6 +28,8 @@ final class AppModel: ObservableObject {
     let takeoverStore: BrowserTakeoverStore
     let persistenceCoordinator: AppTaskPersistenceCoordinator
     let notifier = NotificationService()
+    /// Blocks idle system sleep and App Nap while an App-owned task is active.
+    let transferActivityAssertion = TransferActivityAssertion()
     let keychainCredentialStore = KeychainCredentialStore()
     /// 语义判断服务 KEY 的钥匙串存储（独立 service，见 technical-spec §8.1）。
     let semanticTitleKeychainStore = KeychainCredentialStore.PresetService.semanticTitle
@@ -59,6 +61,9 @@ final class AppModel: ObservableObject {
     let bilibiliAdapter: BilibiliPlayurlAdapter
     let browserBridge = AppBrowserBridge()
     let ytdlpManager = YTDlpManager()
+    /// Running yt-dlp work outside download tasks (extension inspections,
+    /// Agent API title lookups), shown in the menu bar and the status bar.
+    let backgroundActivity = BackgroundActivityCenter()
     /// Sparkle-backed update engine (check, download, install, relaunch).
     /// Started from the app delegate once NSApplication exists; Settings
     /// and the menu bar panel render its state.
@@ -70,6 +75,7 @@ final class AppModel: ObservableObject {
     /// browser-extension downloads archive their session here; manually
     /// added URLs reuse it, and auth failures flag it as expired.
     let sessionStore: SessionStore
+    let siteCredentialStore: SiteCredentialStore
 
     /// User-facing prompt raised when a download fails because a site
     /// session is missing or appears expired.
@@ -240,10 +246,16 @@ final class AppModel: ObservableObject {
         bilibiliAdapter: BilibiliPlayurlAdapter? = nil,
         youtubeDownloader: (any YouTubeDownloadRunning)? = nil,
         useEnvironmentFFmpeg: Bool = true,
-        sessionStore: SessionStore? = nil
+        sessionStore: SessionStore? = nil,
+        siteCredentialStore: SiteCredentialStore? = nil
     ) {
+        let directory =
+            storeDirectory
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("MacIDM/app", isDirectory: true)
         self.settings = settings ?? AppSettings()
         self.sessionStore = sessionStore ?? SessionStore()
+        self.siteCredentialStore = siteCredentialStore ?? SiteCredentialStore(directory: directory)
         let resolvedSettings = self.settings
         let semanticKeychain = semanticTitleKeychainStore
         let semanticKeyAccount = SemanticTitleService.keychainAccount
@@ -319,10 +331,6 @@ final class AppModel: ObservableObject {
         DownloadResourceLimits.configure(
             maximumInFlightRequests: self.settings.mediaInFlightRequests
         )
-        let directory =
-            storeDirectory
-            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("MacIDM/app", isDirectory: true)
         takeoverLog = TakeoverLog(directory: directory)
         let vault = SourceURLVault(directory: directory)
         sourceURLVault = vault
@@ -563,6 +571,23 @@ final class AppModel: ObservableObject {
                 self?.notifier.updateDockBadge(activeCount: count)
             }
             .store(in: &cancellables)
+        // Only the "any active App-owned task" boolean (gated by the user's
+        // sleep-prevention setting) is forwarded, and only when it flips, so
+        // progress ticks never touch the activity token. The setting values
+        // come from the publisher itself (willSet), so toggling it releases or
+        // acquires the token immediately.
+        $tasks
+            .map { TransferActivityAssertion.shouldHold(for: $0) }
+            .removeDuplicates()
+            .combineLatest(self.settings.$preventSleepDuringTransfers.removeDuplicates())
+            .map { hasActive, enabled in
+                TransferActivityAssertion.shouldHold(hasActiveTransfers: hasActive, enabled: enabled)
+            }
+            .removeDuplicates()
+            .sink { [weak self] hasActiveTransfers in
+                self?.transferActivityAssertion.update(hasActiveTransfers: hasActiveTransfers)
+            }
+            .store(in: &cancellables)
         // `@Published` publishes in `willSet`, so a subscriber that reads the
         // settings back still sees the previous value. These side effects all
         // re-read settings, so they run after the write lands; without the hop
@@ -613,6 +638,11 @@ final class AppModel: ObservableObject {
         // when preferences like hiddenTableColumns change. This one must stay
         // synchronous: SwiftUI needs the will-change notification.
         self.settings.objectWillChange
+            .sink { [weak self] _ in
+                self?.objectWillChange.send()
+            }
+            .store(in: &cancellables)
+        self.siteCredentialStore.objectWillChange
             .sink { [weak self] _ in
                 self?.objectWillChange.send()
             }
@@ -806,10 +836,14 @@ final class AppModel: ObservableObject {
     /// to capture the draft without creating real windows.
     var newDownloadPresenter: ((DownloadDraft?) -> Void)?
 
-    /// Moves a local file to the Finder Trash. Injectable so tests can
-    /// verify the trash wiring without touching the real Trash.
-    var trashFile: (URL) throws -> Void = { url in
-        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    /// Moves a local file to the Finder Trash and returns where it landed
+    /// (nil when the system does not report it), so 「移到废纸篓」 can be
+    /// undone by moving the file back. Injectable so tests can verify the
+    /// trash wiring without touching the real Trash.
+    var trashFile: (URL) throws -> URL? = { url in
+        var resultingURL: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &resultingURL)
+        return resultingURL as URL?
     }
 
     func presentNewDownload(draft: DownloadDraft?) {
@@ -1063,6 +1097,7 @@ final class AppModel: ObservableObject {
                     hintSource: filenameHintSource
                 ),
                 label: variant.label,
+                encoding: MediaVariantLabel.family(forCodecs: variant.codecs),
                 // A separate-audio master (X/Twitter) resolves each variant's
                 // EXT-X-MEDIA rendition during inspection. Dropping it here
                 // makes a manually pasted master download a silent file,
@@ -1070,7 +1105,10 @@ final class AppModel: ObservableObject {
                 pairAudioURL: variant.pairAudioURL,
                 pairCID: variant.pairCID,
                 estimatedSize: variant.estimatedSize,
-                duration: variant.duration
+                duration: variant.duration,
+                height: variant.height,
+                frameRate: variant.frameRate,
+                segmentCount: variant.segmentCount
             )
         }
     }

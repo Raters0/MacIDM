@@ -2,7 +2,7 @@ import Foundation
 import MacIDMBridge
 
 private enum HostConfiguration {
-    static let version = "1.0.4"
+    static let version = "1.0.5"
     static let expectedExtensionID = "obaipbnfoifafgcpekkfkapjifjgbjag"
     static let expectedOrigin = "chrome-extension://\(expectedExtensionID)/"
     static let clientInstanceID = "chrome:\(expectedExtensionID)"
@@ -31,42 +31,69 @@ struct MacIDMHost {
         }
     }
 
+    private struct ForwardOutcome {
+        let response: MessageResponse
+        let shouldExitAfterReply: Bool
+    }
+
     private static func runNativeMessagingLoop() throws {
         let input = FileHandle.standardInput
         let output = FileHandle.standardOutput
-        let appConnection = AppConnection()
+        let executableIdentity = HostExecutableIdentity.captureCurrent()
+        let appConnection = AppConnection(executableIdentity: executableIdentity)
         while let data = try NativeMessagingFraming.readMessage(from: input) {
-            let response = forward(data, appConnection: appConnection)
-            try NativeMessagingFraming.writeMessage(try MessageCodec.encode(response), to: output)
+            let outcome = forward(data, appConnection: appConnection)
+            try NativeMessagingFraming.writeMessage(try MessageCodec.encode(outcome.response), to: output)
+            if outcome.shouldExitAfterReply {
+                // 自身二进制已被更新替换时主动退出，让 Chrome 在下次通信拉起新版 Host。
+                break
+            }
         }
     }
 
-    private static func forward(_ data: Data, appConnection: AppConnection) -> MessageResponse {
+    private static func forward(_ data: Data, appConnection: AppConnection) -> ForwardOutcome {
+        let exitAfterReply = { appConnection.executableIdentity.isReplacedOnDisk() }
         do {
             let request = try MessageCodec.decodeRequest(data)
-            return try appConnection.send(request)
+            let response = try appConnection.send(request)
+            return ForwardOutcome(response: response, shouldExitAfterReply: exitAfterReply())
         } catch BridgeError.protocolVersionMismatch {
-            return .failure(
-                requestId: MessageCodec.requestID(from: data),
-                code: "PROTOCOL_VERSION_MISMATCH",
-                retryable: false
+            return ForwardOutcome(
+                response: .failure(
+                    requestId: MessageCodec.requestID(from: data),
+                    code: "PROTOCOL_VERSION_MISMATCH",
+                    retryable: false
+                ),
+                shouldExitAfterReply: exitAfterReply()
             )
-        } catch BridgeError.connectionFailed {
-            return .failure(
-                requestId: MessageCodec.requestID(from: data),
-                code: "APP_START_TIMEOUT",
-                retryable: true
+        } catch BridgeError.connectionFailed, BridgeError.connectionClosed {
+            return ForwardOutcome(
+                response: .failure(
+                    requestId: MessageCodec.requestID(from: data),
+                    code: "APP_START_TIMEOUT",
+                    retryable: true
+                ),
+                shouldExitAfterReply: exitAfterReply()
             )
         } catch {
-            return .failure(
-                requestId: MessageCodec.requestID(from: data),
-                code: error is DecodingError ? "INVALID_MESSAGE" : bridgeCode(for: error),
-                retryable: false
+            return ForwardOutcome(
+                response: .failure(
+                    requestId: MessageCodec.requestID(from: data),
+                    code: error is DecodingError ? "INVALID_MESSAGE" : bridgeCode(for: error),
+                    retryable: false
+                ),
+                shouldExitAfterReply: exitAfterReply()
             )
         }
     }
 
-    private static func connectToApp(userInitiated: Bool) throws -> UDSBridgeClient {
+    private static func connectToApp(
+        for request: MessageRequest,
+        executableIdentity: HostExecutableIdentity
+    ) throws -> UDSBridgeClient {
+        guard !executableIdentity.isReplacedOnDisk() else {
+            throw BridgeError.connectionFailed
+        }
         let secret = try BridgeSecretStore().load(createIfMissing: true)
         let client = UDSBridgeClient(
             secret: secret,
@@ -75,32 +102,30 @@ struct MacIDMHost {
         do {
             try client.connect()
             return client
-        } catch {
-            // The App is unreachable. Decide whether this request may wake
-            // it: a deliberate quit (marker present) must not be undone by
-            // background traffic — only an explicit user action relaunches.
-            // Without this the Host, which outlives the App, resurrects an
-            // App the user just closed from the menu bar.
+        } catch let bridgeError as BridgeError {
+            // 仅在套接字不可达（App 未运行）且未被禁止时按请求意图拉起 App；
+            // 若 connect 已连上但握手被拒（connectionClosed / unauthenticatedClient），
+            // 说明 App 已在运行，绝不能再执行 `open` 弹出主窗口。
             let quitIntentPresent = BridgeLaunchIntent.hasQuitIntent()
-            let shouldRelaunch = BridgeLaunchIntent.shouldRelaunchApp(
+            let decision = BridgeLaunchIntent.launchDecision(
+                for: request,
                 quitIntentPresent: quitIntentPresent,
-                requestUserInitiated: userInitiated
+                connectionError: bridgeError,
+                executableReplaced: executableIdentity.isReplacedOnDisk()
             )
-            guard shouldRelaunch else { throw BridgeError.connectionFailed }
-            if quitIntentPresent {
-                // The user asked to wake the App again; the stale quit
-                // marker no longer reflects their intent.
-                BridgeLaunchIntent.clearQuitIntent()
-            }
-            try launchDebugApp()
+            guard decision.shouldLaunch else { throw bridgeError }
+            try launchDebugApp(background: decision.launchInBackground)
             var connected = false
             for _ in 0..<50 {
                 usleep(100_000)
+                guard !executableIdentity.isReplacedOnDisk() else {
+                    throw BridgeError.connectionFailed
+                }
                 do {
                     try client.connect()
                     connected = true
                     break
-                } catch {
+                } catch BridgeError.connectionFailed {
                     continue
                 }
             }
@@ -115,7 +140,7 @@ struct MacIDMHost {
         }
     }
 
-    private static func launchDebugApp() throws {
+    private static func launchDebugApp(background: Bool) throws {
         let executable = URL(fileURLWithPath: CommandLine.arguments[0]).standardizedFileURL
         let appURL: URL
         if executable.path.contains(".app/Contents/MacOS/") {
@@ -129,9 +154,8 @@ struct MacIDMHost {
         }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
-        // Launch normally so interactive confirmation can take focus. The App
-        // applies its own preference for hiding the main window to the menu bar.
-        process.arguments = [appURL.path]
+        // 用户主动动作允许正常激活以聚焦确认弹窗；后台探测冷启动使用 -g 避免抢焦点或弹主窗口。
+        process.arguments = background ? ["-g", appURL.path] : [appURL.path]
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         try process.run()
@@ -141,7 +165,7 @@ struct MacIDMHost {
 
     private static func bridgeCode(for error: Error) -> String {
         switch error {
-        case BridgeError.keychainFailure: "UNAUTHENTICATED_CLIENT"
+        case BridgeError.keychainFailure, BridgeError.unauthenticatedClient: "UNAUTHENTICATED_CLIENT"
         case BridgeError.messageTooLarge: "MESSAGE_TOO_LARGE"
         case BridgeError.protocolVersionMismatch: "PROTOCOL_VERSION_MISMATCH"
         case BridgeError.connectionFailed, BridgeError.connectionClosed: "APP_START_TIMEOUT"
@@ -158,22 +182,45 @@ struct MacIDMHost {
     }
 
     private final class AppConnection {
+        let executableIdentity: HostExecutableIdentity
         private var client: UDSBridgeClient?
 
+        init(executableIdentity: HostExecutableIdentity) {
+            self.executableIdentity = executableIdentity
+        }
+
         func send(_ request: MessageRequest) throws -> MessageResponse {
-            // Classify once: only an explicit user gesture may relaunch a
-            // deliberately quit App; background traffic (status ping,
-            // automatic inspection) must not.
-            let userInitiated = BridgeLaunchIntent.isUserInitiatedRequest(request)
+            if executableIdentity.isReplacedOnDisk() {
+                client?.close()
+                client = nil
+                throw BridgeError.connectionFailed
+            }
             if client == nil {
-                client = try MacIDMHost.connectToApp(userInitiated: userInitiated)
+                client = try MacIDMHost.connectToApp(
+                    for: request,
+                    executableIdentity: executableIdentity
+                )
             }
             do {
                 return try client!.send(request)
             } catch {
                 client?.close()
-                client = try MacIDMHost.connectToApp(userInitiated: userInitiated)
+                client = nil
+                guard shouldReconnect(after: error) else { throw error }
+                client = try MacIDMHost.connectToApp(
+                    for: request,
+                    executableIdentity: executableIdentity
+                )
                 return try client!.send(request)
+            }
+        }
+
+        private func shouldReconnect(after error: Error) -> Bool {
+            switch error {
+            case BridgeError.connectionFailed, BridgeError.connectionClosed, BridgeError.ioFailure:
+                return true
+            default:
+                return false
             }
         }
     }

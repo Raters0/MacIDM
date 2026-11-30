@@ -29,6 +29,7 @@ extension AppModel {
         filenameHintSource: FilenameHintSource = .urlPath,
         sourceKind: DownloadSourceKind = .http,
         requestContext: DownloadRequestContext? = nil,
+        siteCredentialID: UUID? = nil,
         pageTitle: String? = nil,
         mimeType: String? = nil
     ) async throws -> [DownloadMediaOption] {
@@ -41,7 +42,11 @@ extension AppModel {
         // tracks") while the actual download runs logged in. Delivery stays
         // same-origin (DownloadRequestContext.apply), so a page-host session
         // never leaks to a cross-origin media CDN.
-        let effectiveContext = await inspectionRequestContext(for: url, existing: requestContext)
+        let effectiveContext = await inspectionRequestContext(
+            for: url,
+            existing: requestContext,
+            siteCredentialID: siteCredentialID
+        )
         if BilibiliPlayurlAdapter.supports(url) {
             let playurlOptions = try await bilibiliAdapter.resolve(
                 pageURL: url,
@@ -67,7 +72,8 @@ extension AppModel {
                     requestContext: option.requestContext,
                     pairAudioURL: option.audioURL,
                     estimatedSize: option.estimatedSize,
-                    duration: option.duration
+                    duration: option.duration,
+                    height: option.height
                 )
             }
         }
@@ -127,7 +133,10 @@ extension AppModel {
                     requestContext: requestContext,
                     backend: .youtubeExtractor,
                     estimatedSize: variant.estimatedSize,
-                    duration: variant.duration
+                    duration: variant.duration,
+                    height: variant.height,
+                    frameRate: variant.frameRate,
+                    segmentCount: variant.segmentCount
                 )
             }
         }
@@ -174,7 +183,7 @@ extension AppModel {
         {
             return [
                 DownloadMediaOption(
-                    url: info.finalURL,
+                    url: effectiveContext.authorization == nil ? info.finalURL : url,
                     sourceKind: .http,
                     filename: DownloadNaming.suggestedFilename(
                         url: info.finalURL,
@@ -265,19 +274,28 @@ extension AppModel {
     /// this resolves while the confirmation window is already on screen.
     func inspectionRequestContext(
         for url: URL,
-        existing: DownloadRequestContext?
+        existing: DownloadRequestContext?,
+        siteCredentialID: UUID? = nil
     ) async -> DownloadRequestContext {
+        let sessionContext: DownloadRequestContext
         if let existing, let cookie = existing.cookie, !cookie.isEmpty {
-            return existing
-        }
-        guard let stored = sessionStore.lookup(url: url),
+            sessionContext = existing
+        } else if let stored = sessionStore.lookup(url: url),
             let cookie = await sessionStore.resolvedCookieHeader(for: stored),
             !cookie.isEmpty
-        else { return existing ?? DownloadRequestContext() }
-        return DownloadRequestContext(
-            cookie: cookie,
-            referer: existing?.referer,
-            userAgent: existing?.userAgent ?? stored.userAgent
+        {
+            sessionContext = DownloadRequestContext(
+                cookie: cookie,
+                referer: existing?.referer,
+                userAgent: existing?.userAgent ?? stored.userAgent
+            )
+        } else {
+            sessionContext = existing ?? DownloadRequestContext()
+        }
+        return siteCredentialStore.requestContext(
+            for: url,
+            credentialID: siteCredentialID,
+            existing: sessionContext
         )
     }
 

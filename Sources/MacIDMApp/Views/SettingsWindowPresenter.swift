@@ -59,7 +59,7 @@ private struct SettingsWindowRoot: View {
 }
 
 enum SettingsPage: String, CaseIterable, Identifiable {
-    case general, shortcuts, downloads, network, browser, appearance, advanced
+    case general, shortcuts, downloads, network, browser, appearance, smartNaming, advanced
 
     var id: Self { self }
 
@@ -71,8 +71,14 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .network: String(localized: "网络")
         case .browser: String(localized: "浏览器与站点")
         case .appearance: String(localized: "外观")
+        case .smartNaming: String(localized: "智能命名")
         case .advanced: String(localized: "高级与关于")
         }
+    }
+
+    /// Experimental pages show a small 实验性 capsule beside the page title.
+    var isExperimental: Bool {
+        self == .smartNaming
     }
 
     var symbol: String {
@@ -83,6 +89,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .network: "network"
         case .browser: "globe"
         case .appearance: "circle.lefthalf.filled"
+        case .smartNaming: "sparkles"
         case .advanced: "slider.horizontal.3"
         }
     }

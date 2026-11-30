@@ -4,6 +4,66 @@
    String(localized:) / LocalizedStringKey runtime key generation.
    Missing keys fall back to the Chinese literal. */
 
+/* ---- Scheduler and site credentials ---- */
+"调度器" = "Scheduler";
+"调度器…" = "Scheduler…";
+"打开调度器…" = "Open Scheduler…";
+"全部下载完成后" = "When all downloads finish";
+"新任务开始时会取消尚未执行的完成动作。" = "Starting new work cancels a completion action that has not run yet.";
+"%lld 个队列 · %lld 个运行中" = "%lld queues · %lld running";
+"并发" = "Parallel tasks";
+"定时" = "Schedule";
+"下一次" = "Next change";
+"清空后暂停" = "Pause when empty";
+"未选择重复日" = "No repeat days selected";
+"无计划切换" = "No scheduled change";
+"运行中" = "Running";
+"已停止" = "Stopped";
+"停止" = "Stop";
+"开始队列" = "Start queue";
+"停止队列" = "Stop queue";
+"%@ · %lld 个进行中 · %lld 个等待" = "%@ · %lld active · %lld waiting";
+"定时只在 MacIDM 运行且系统唤醒时生效。停止队列会暂停其中的活动任务。" = "Schedules run only while MacIDM is running and the Mac is awake. Stopping a queue pauses its active tasks.";
+"站点账号" = "Site accounts";
+"添加账号…" = "Add Account…";
+"还没有站点账号" = "No site accounts yet";
+"删除账号" = "Delete account";
+"删除站点账号？" = "Delete site account?";
+"「%@」将从 %@ 移除。已有任务不会删除，但之后不会再使用这个账号。" = "Remove “%@” from %@? Existing tasks are kept, but they will no longer use this account.";
+"添加站点账号" = "Add Site Account";
+"编辑站点账号" = "Edit Site Account";
+"用于需要 HTTP Basic 认证的下载。" = "For downloads that use HTTP Basic authentication.";
+"站点与目录" = "Site and Directory";
+"目录" = "Directory";
+"账号" = "Account";
+"用户名" = "Username";
+"密码留空表示保留原密码。" = "Leave the password empty to keep the current one.";
+"隐藏密码" = "Hide password";
+"显示密码" = "Show password";
+"不使用账号" = "Do not use an account";
+"网站要登录才能下载时使用。从 Chrome 插件发起的下载会自动带上登录状态，一般不用手动粘贴。" = "Use this when a site needs you to sign in before downloading. Downloads started from the Chrome extension carry your sign-in automatically, so you rarely need to paste.";
+"这个网址没有匹配的账号" = "No saved account matches this address";
+"只用于打开时会弹出用户名和密码框的网站（如 NAS、公司文件服务器），会按网址自动选好。账号在「设置 → 浏览器与站点」中添加。" = "Only for sites that pop up a username and password dialog (such as a NAS or a company file server); the matching account is picked automatically. Add accounts in Settings → Browser & Sites.";
+"照抄浏览器地址栏里 https:// 后面、第一个 / 之前的部分，例如 www.bilibili.com。" = "Copy the part of the address bar between https:// and the first /, such as www.bilibili.com.";
+"如何获取：登录后按 ⌥⌘I → 网络 → ⌘R 刷新 → 点第一行 → 复制 Cookie" = "How to get it: sign in, press ⌥⌘I → Network → ⌘R to reload → click the first row → copy Cookie";
+"1. 打开开发者工具" = "1. Open Developer Tools";
+"在 Chrome 里登录这个网站，按 ⌥⌘I（或右键页面选「检查」），切到「网络（Network）」。" = "Sign in to the site in Chrome, press ⌥⌘I (or right-click the page and choose Inspect), and switch to Network.";
+"2. 刷新页面" = "2. Reload the page";
+"按 ⌘R 刷新。一定要登录后再刷新，否则请求里没有登录信息。" = "Press ⌘R. Reload after signing in, or the requests carry no sign-in information.";
+"3. 复制 Cookie" = "3. Copy the Cookie";
+"点列表第一行（就是这个网页本身），在「标头（Headers）」里往下找到「Cookie」，复制冒号后面的整段内容，粘贴到上方。" = "Click the first row (the page itself), scroll down in Headers to Cookie, copy everything after the colon, and paste it above.";
+"找不到 Cookie？" = "No Cookie there?";
+"在筛选栏点「Fetch/XHR」，换一条名字里带 api、user 的请求再找。还是没有的话，改用 Chrome 插件发起下载更省事。" = "Click Fetch/XHR in the filter bar and try a request whose name contains api or user. If there is still none, starting the download from the Chrome extension is easier.";
+"保存后只用于这个域名的 https 解析和下载，存放在钥匙串中。" = "Once saved, it is used only for https parsing and downloads on this domain, and kept in the Keychain.";
+"站点主机无效。请输入 example.com 这样的主机名，不要包含协议或路径。" = "Invalid host. Enter a hostname such as example.com, without a scheme or path.";
+"目录无效。请输入以 / 开头、不含 ? 或 # 的目录。" = "Invalid directory. Enter a path starting with / and containing no ? or #.";
+"用户名不能为空，且不能包含冒号或控制字符。" = "Enter a username without colons or control characters.";
+"新账号需要输入密码。" = "Enter a password for the new account.";
+"同一站点、目录和用户名的账号已存在。" = "An account with the same site, directory, and username already exists.";
+"所选站点账号不存在，或不适用于这个下载地址。" = "The selected site account does not exist or does not apply to this URL.";
+"siteCredentialID 必须是有效的 UUID" = "siteCredentialID must be a valid UUID";
+"MacIDM 站点账号" = "MacIDM site account";
+
 /* ---- Common / shared ---- */
 "未知" = "Unknown";
 "未知错误" = "Unknown error";
@@ -113,11 +173,15 @@
 "显示右侧详情栏" = "Show right detail panel";
 "隐藏右侧详情栏" = "Hide right detail panel";
 "显示或隐藏列表列" = "Show or hide table columns";
+"富行视图（行内操作）" = "Rich rows (inline actions)";
+"更多操作" = "More actions";
 "下载耗时" = "Download time";
 "添加下载" = "Add Download";
 "添加下载…" = "Add Download…";
 "暂停全部" = "Pause All";
 "继续全部" = "Resume All";
+"清空已完成" = "Clear Completed";
+"设置…" = "Settings…";
 "打开 MacIDM" = "Open MacIDM";
 "暂停 / 继续" = "Pause / Resume";
 "查看详情" = "Show Details";
@@ -215,7 +279,6 @@
 "切换语言" = "Switch Language";
 "切换显示语言需要重新启动应用；进行中的下载会按任务状态恢复。" = "Switching the display language restarts the app; in-progress downloads resume from their task state.";
 "立即重启" = "Restart Now";
-"每个任务最大并行请求" = "Max parallel requests per task";
 "同时下载任务数" = "Simultaneous downloads";
 "全局限速" = "Global speed limit";
 "KB/s（0 为不限）" = "KB/s (0 = unlimited)";
@@ -232,7 +295,6 @@
 "关机" = "Shut Down";
 "Chrome 本地通信" = "Chrome local communication";
 "接管日志" = "Takeover log";
-"记录浏览器接管的判定过程" = "Records the browser takeover decision process";
 "当前状态" = "Current status";
 "更新检查" = "Update check";
 "检查更新" = "Check for Updates";
@@ -250,15 +312,11 @@
 "便于截图或反馈问题时脱敏；磁盘上的文件不受影响。" = "Useful for screenshots or issue reports; files on disk are unaffected.";
 "首次使用引导" = "First-run onboarding";
 "全局快捷键" = "Global shortcuts";
-"全局快捷键 %@ 可随时呼出新建下载。" = "The global shortcut %@ opens the New Download window anytime.";
-"全局快捷键已关闭。" = "Global shortcuts are off.";
 "快捷键" = "Shortcuts";
 "启用全局快捷键" = "Enable global shortcuts";
-"关闭后所有已录制的组合键立即失效。" = "Turning this off unregisters every recorded combination immediately.";
 "呼出新建下载" = "Open New Download";
 "未设置" = "Not set";
 "未设置组合键，该操作没有全局快捷键。" = "No combination recorded; this action has no global shortcut.";
-"未设置全局快捷键，可在「快捷键」页录制。" = "No global shortcut recorded; record one on the Shortcuts page.";
 "在任意应用中按下组合键即可弹出新建下载窗口；剪贴板里是链接时自动填入。点输入框后按组合键录制，Esc 取消。" = "Press the combination in any app to open the New Download window; a link on the clipboard is filled in automatically. Click the field and press a combination to record it; Esc cancels.";
 "清除" = "Clear";
 "按下组合键…" = "Press a combination…";
@@ -306,7 +364,6 @@
 "已删除 Keychain 中的密码。" = "Removed the password from the Keychain.";
 "密码已存入 Keychain。" = "Saved the password to the Keychain.";
 "当前主机/端口无效，代理未生效。" = "The current host/port is invalid; the proxy is not active.";
-"仅支持 HTTP/HTTPS 代理的 Basic 认证；SOCKS5 尽力而为；Digest/NTLM/Kerberos 不支持。" = "Only Basic auth is supported for HTTP/HTTPS proxies; SOCKS5 is best-effort; Digest/NTLM/Kerberos are not supported.";
 "MacIDM 日志" = "MacIDM Log";
 "MacIDM 接管日志" = "MacIDM Takeover Log";
 
@@ -342,7 +399,6 @@
 "粘贴站点 Cookie…" = "Paste Site Cookie…";
 "已有 %@ 的会话" = "Session for %@ available";
 "已有 %@ 的会话（可能已过期）" = "Session for %@ available (possibly expired)";
-"需要登录的站点：优先用 Chrome 插件提交（自动携带会话）；也可以在此粘贴 Cookie，保存后对该站点的下载自动生效。" = "For sites that require login: prefer submitting via the Chrome extension (session included automatically), or paste the cookie here; once saved it applies to downloads from that site.";
 "寻找资源" = "Find Resources";
 "正在寻找…" = "Finding…";
 "已找到 %lld 个资源" = "Resources found: %lld";
@@ -360,6 +416,12 @@
 "已选择普通文件下载；如果地址实际是网页，下载结果可能是 HTML。" = "A plain file download was selected; if the URL is actually a web page, the result may be HTML.";
 "已识别音视频，将在下载时自动合并为 MP4。" = "Audio and video detected; they will be merged into MP4 automatically during the download.";
 "已找到多个资源，请选择要下载的画质或格式。" = "Multiple resources found; pick the quality or format to download.";
+"选择画质" = "Choose quality";
+"记住画质选择" = "Remember quality choice";
+"忘记已记住的画质（%lldp）" = "Forget remembered quality (%lldp)";
+"已按记住的画质偏好选择 %lldp。" = "Selected %lldp from your remembered quality preference.";
+"仅此一次：本次下载不改动记住的 %lldp 偏好。" = "Just this once: this download keeps the remembered %lldp preference unchanged.";
+"%lld 段" = "%lld segments";
 "请先点击“寻找资源”，确认资源后再开始下载。" = "Click “Find Resources” first and confirm the resource before starting the download.";
 "文件名不能为空，且不能包含路径或控制字符。" = "The file name cannot be empty and cannot contain path or control characters.";
 "普通文件" = "Plain file";
@@ -383,9 +445,13 @@
 /* ---- Onboarding ---- */
 "欢迎使用 MacIDM" = "Welcome to MacIDM";
 "三步完成浏览器接管配置，之后 Chrome 的下载会自动交给 MacIDM。" = "Finish the three steps to set up browser takeover; Chrome downloads are then handed to MacIDM automatically.";
+"四步完成浏览器接管配置，之后 Chrome 的下载会自动交给 MacIDM。" = "Finish the four steps to set up browser takeover; Chrome downloads are then handed to MacIDM automatically.";
 "安装 Google Chrome" = "Install Google Chrome";
+"安装 Chrome 扩展" = "Install the Chrome extension";
 "已检测到 Chrome" = "Chrome detected";
 "未检测到 Chrome，可先跳过" = "Chrome not detected; you can skip for now";
+"未检测到 Chrome。安装 Chrome 后打开 chrome://extensions → 开启「开发者模式」→「加载已解压的扩展程序」→ 选择本项目的 BrowserExtension/chrome 目录。" = "Chrome not detected. After installing Chrome, open chrome://extensions → enable “Developer mode” → “Load unpacked extension” → select this project's BrowserExtension/chrome directory.";
+"扩展已连接" = "Extension connected";
 "注册 Native Host" = "Register the native host";
 "已注册到 Chrome" = "Registered with Chrome";
 "让 Chrome 能与 MacIDM 通信" = "Lets Chrome talk to MacIDM";
@@ -396,6 +462,15 @@
 "复制扩展目录路径" = "Copy Extension Path";
 "打开 Chrome" = "Open Chrome";
 "桥接状态：%@" = "Bridge status: %@";
+"连接测试" = "Connection test";
+"扩展已连接，桥接工作正常" = "Extension connected; bridge is working";
+"当前状态：%@。完成前两步后打开 Chrome，连接会自动建立。" = "Current status: %@. Open Chrome after finishing the first two steps and the connection will start automatically.";
+"完成一次示例下载" = "Finish a sample download";
+"已完成一次下载，整条链路可用" = "A download has completed; the full pipeline is working";
+"示例下载进行中，完成后此步自动标记。" = "Sample download in progress; this step marks itself done when it finishes.";
+"下载一个小文件，确认从创建到完成的整条链路可用。" = "Download a small file to confirm the full pipeline from creation to completion.";
+"下载示例文件" = "Download Sample File";
+"无法开始示例下载" = "Could not start the sample download";
 
 /* ---- Cookie paste sheet ---- */
 "粘贴站点 Cookie" = "Paste Site Cookie";
@@ -809,6 +884,9 @@
 "%lld/%lld 分段已完成" = "%lld/%lld segments completed";
 "建议：%@" = "Suggestion: %@";
 "粘贴 Cookie" = "Paste Cookie";
+"打开原网页" = "Open Original Page";
+"导出诊断包" = "Export Diagnostics";
+"导出诊断包…" = "Export Diagnostics…";
 "降低并行数重试" = "Retry with fewer parallel requests";
 "用 yt-dlp 重试" = "Retry with yt-dlp";
 "重新提交" = "Re-submit";
@@ -829,6 +907,10 @@
 "当前活动任务的总下载速度" = "Total download speed of the active tasks";
 "%lld 个文件已丢失" = "Files missing: %lld";
 "Chrome 接管：%@" = "Chrome takeover: %@";
+"Chrome 未启动" = "Chrome off";
+"Chrome 待连接" = "Chrome waiting";
+"Chrome 已连接" = "Chrome ready";
+"Chrome 不可用" = "Chrome error";
 
 "设置分类" = "Settings categories";
 
@@ -890,7 +972,6 @@
 
 "用户取消了接管，并要求同时取消浏览器下载。" = "The user cancelled the takeover and asked to cancel the browser download as well.";
 
-"与浏览器地址栏中的主机一致；www.example.com 与 example.com 是两个不同的站点。" = "Must match the host in the browser's address bar; www.example.com and example.com are different sites.";
 
 "该站点已保存过 Cookie（更新于 %@）；粘贴新值并保存即会覆盖。" = "A cookie is already saved for this site (updated %@); pasting and saving a new value replaces it.";
 
@@ -902,31 +983,18 @@
 
 "无法保存到钥匙串：%@" = "Could not save to the Keychain: %@";
 
-"如何获取：登录 → F12 → Network → ⌘R 刷新 → 点列表第一行 → 复制 Cookie 值" = "How to get it: sign in → F12 → Network → ⌘R to reload → click the first row → copy the Cookie value";
 
-"第 1 步 · 先登录，再刷新" = "Step 1 · Sign in, then reload";
 
-"在浏览器中正常登录该站点，按 F12（或右键页面选“检查”）打开开发者工具并切到 Network（网络）面板，然后按 ⌘R 刷新一次页面。必须登录之后再刷新，否则发出的请求里没有登录 Cookie。" = "Sign in to the site in your browser as usual, press F12 (or right-click the page and choose Inspect) to open the developer tools, switch to the Network panel, then press ⌘R to reload the page once. Reload after signing in, otherwise the requests carry no sign-in cookie.";
 
-"第 2 步 · 点击“页面主请求”" = "Step 2 · Click the page's main request";
 
-"刷新后请求列表的第一行通常就是当前页面本身：Name（名称）与地址栏网址一致，Type（类型）列显示 document。它带 Cookie 的概率最高。列表太杂时，点类型栏里的 Doc（文档）按钮只看文档类请求，选最上面一行。" = "After reloading, the first row of the request list is usually the page itself: its Name matches the address bar and its Type column shows document. It is the request most likely to carry the cookie. If the list is crowded, click Doc in the type bar to show only document requests and pick the top row.";
 
-"第 3 步 · 复制 Cookie 值" = "Step 3 · Copy the Cookie value";
 
-"点开该请求，在右侧 Headers（标头）面板向下滚动到 Request Headers（请求标头）小节，找到 Cookie 一行，复制冒号后面的全部内容。开头的 “Cookie:” 三个字母不用管，保存时会自动去掉。同一站点不同请求带的 Cookie 可能略有差异（个别字段随请求变化），任选一份都可以，关键是包含登录字段（例如 B 站的 SESSDATA）。" = "Open the request, scroll down the Headers panel to Request Headers, find the Cookie line, and copy everything after the colon. Ignore a leading “Cookie:”; it is removed when you save. Different requests on the same site may carry slightly different cookies (some fields change per request); any one works as long as it includes the sign-in fields (for example, Bilibili's SESSDATA).";
 
-"第 4 步 · 第一行没有 Cookie 怎么办" = "Step 4 · The first row has no cookie";
 
-"js、css、图片、字体等静态文件请求基本都不带 Cookie，不必逐个去点。把类型栏换成 Fetch/XHR，点击一个名称像接口的请求（常含 api、user、login、info 等字样，且域名与本站相同），在它的 Request Headers 里找 Cookie。" = "Static files such as js, css, images and fonts rarely carry cookies, so there is no need to check them one by one. Switch the type bar to Fetch/XHR, click a request that looks like an API call (names often contain api, user, login or info, on the same domain as the site), and look for Cookie in its Request Headers.";
 
-"第 5 步 · 还是找不到" = "Step 5 · Still can't find it";
 
-"多半是刷新发生在登录之前：重新登录后再刷新一次。若依旧没有，该站点可能不需要 Cookie 或登录状态在别的域名下，改用 Chrome 插件提交下载即可自动携带登录状态，无需手动粘贴。" = "Most likely the page was reloaded before you signed in: sign in again and reload once more. If there is still nothing, the site may not need a cookie or keeps its sign-in on another domain; submit the download from the Chrome extension instead, which carries the sign-in automatically, with no pasting needed.";
 
-"作用范围" = "Scope";
 
-"Cookie 按站点隔离，仅用于该主机的 https 下载（不用于 http 或兄弟子域；由于未实现 Path 属性解析，在同一主机的不同路径下均会复用）。保存后对该站点的解析与下载自动生效。" = "Cookies are isolated per site and used only for https downloads from that host (not for http or sibling subdomains; because the Path attribute is not parsed, they are reused across all paths on the same host). Once saved, they apply automatically to inspection and downloads for that site.";
 
 "yt-dlp 无法启动" = "yt-dlp Cannot Start";
 
@@ -1036,7 +1104,6 @@
 
 "智能命名辅助（实验性）" = "Smart Naming Assistant (Experimental)";
 
-"启用语义判断服务" = "Enable the semantic title service";
 
 "服务商" = "Provider";
 
@@ -1060,7 +1127,6 @@
 
 "请填写模型 id。" = "Enter a model ID.";
 
-"在 API KEY 输入框粘贴 KEY（自动保存到本机钥匙串）后生效。" = "Takes effect once you paste a key into the API Key field (saved automatically to this Mac's Keychain).";
 
 "确认窗口先按常规规则给出文件名，仲裁结果仅在高置信时覆盖为建议名，用户编辑永远优先。上送内容仅限候选标题字符串与页面标题，不含媒体 URL、Cookie 或其他凭据。" = "The confirmation window first proposes a name using the regular rules; the service's choice replaces it only when confidence is high, and your own edits always win. Only candidate title strings and the page title are sent, never media URLs, cookies or other credentials.";
 
@@ -1159,3 +1225,60 @@
 "安装更新…" = "Install Update…";
 
 "查看更新内容并安装" = "See what's new and install";
+
+/* ---- Table interactions, new-download cleanup, sleep prevention ---- */
+"快速查看" = "Quick Look";
+"尚未开始传输" = "Transfer has not started";
+"%@，已完成 %@" = "%1$@, %2$@ complete";
+"重试失败任务" = "Retry Failed";
+"站点登录" = "Site Sign-in";
+"单个文件同时使用的连接数；过高可能被网站限速或拒绝。" = "Connections used at once for a single file; too many may get throttled or refused by the site.";
+"下载时防止电脑休眠" = "Prevent sleep while downloading";
+"有任务正在下载或处理时阻止系统自动休眠；显示器仍可关闭，没有活动任务时不起作用。" = "Keeps the Mac from idle-sleeping while a task is downloading or processing. The display can still turn off, and nothing is held when no task is active.";
+"切换到 MacIDM 时检测剪贴板中的下载链接" = "Detect download links on the clipboard when switching to MacIDM";
+"并行 %lld" = "Parallel %lld";
+"优先级 高" = "High priority";
+"优先级 低" = "Low priority";
+"已填 SHA-256" = "SHA-256 set";
+"收起完整地址" = "Collapse full address";
+"展开完整地址" = "Expand full address";
+"编辑" = "Edit";
+"编辑地址" = "Edit address";
+"开启时跳到最新一条并随日志更新滚动；向上翻阅或选中文字时暂停更新" = "When on, jumps to the newest line and follows new entries. Scrolling up or selecting text pauses updates.";
+
+/* ---- Task detail stat tiles ---- */
+"剩余时间" = "Time left";
+"平均速度" = "Average speed";
+"已下载" = "Downloaded";
+
+/* ---- Settings layered cards ---- */
+"HTTP/HTTPS 代理仅支持基本认证（用户名和密码）；SOCKS5 代理尽力支持。" = "HTTP/HTTPS proxies support Basic authentication (user name and password) only. SOCKS5 proxies are best-effort.";
+
+/* ---- Log, scheduler, onboarding and cookie dialogs (layered cards) ---- */
+"新的日志会自动显示在这里" = "New log entries appear here automatically";
+"同时下载数" = "Simultaneous downloads";
+"站点主机名" = "Site host name";
+"浏览器下载被接管或拒绝时会记录在这里" = "Browser downloads that are taken over or rejected are recorded here";
+"接管判定暂时不会被记录" = "Takeover decisions are not being recorded";
+
+/* ---- Scheduler rows ---- */
+"同时下载" = "Parallel";
+"主队列不支持定时" = "The main queue has no schedule";
+"已开始" = "Started";
+"%@ · 下载中 %lld · 排队 %lld" = "%1$@ · %2$lld downloading · %3$lld queued";
+
+/* ---- Settings: unified controls and the Smart Naming page ---- */
+"智能命名" = "Smart Naming";
+"实验性" = "Experimental";
+"启用智能命名" = "Enable Smart Naming";
+"只在把握较高时替换文件名，你的修改始终优先；只发送候选标题和页面标题，不发送链接、Cookie 或其他凭据。" = "Replaces the file name only when confident, and your edits always win. Only candidate titles and the page title are sent, never links, cookies or other credentials.";
+"只保存在本机钥匙串。" = "Stored only in this Mac's Keychain.";
+"粘贴 API KEY 后生效。" = "Takes effect once you paste an API key.";
+"重新查看安装扩展、授权浏览器等入门步骤。" = "Revisit the getting-started steps, such as installing the extension and authorizing the browser.";
+"单个文件的连接数" = "Connections per file";
+"个连接" = "connections";
+"个任务" = "tasks";
+"用于需要用户名和密码的下载（HTTP 基本认证）。按主机和目录匹配，密码只保存在本机钥匙串。" = "For downloads that need a user name and password (HTTP Basic authentication). Matched by host and directory; passwords stay only in this Mac's Keychain.";
+"正在解析画质" = "Parsing qualities";
+"正在读取视频标题" = "Reading video title";
+"yt-dlp 正在后台处理 %lld 个链接" = "yt-dlp is working on %lld links";

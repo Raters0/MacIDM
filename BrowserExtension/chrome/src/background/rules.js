@@ -11,6 +11,78 @@ export function isBodyCarryingMethod(method) {
   return upper === "POST" || upper === "PUT" || upper === "PATCH" || upper === "DELETE";
 }
 
+export function normalizeModifierURL(value) {
+  try {
+    const url = new URL(String(value || ""));
+    if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+    url.hash = "";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
+export class TakeoverModifierLedger {
+  constructor(clock = () => Date.now()) {
+    this.clock = clock;
+    this.clicks = new Map();
+    this.downloadIDs = new Map();
+  }
+
+  recordSkip(tabId, value, referrer) {
+    const url = normalizeModifierURL(value);
+    if (!Number.isInteger(tabId) || tabId < 0 || !url) return false;
+    this.prune();
+    this.clicks.set(`${tabId}\n${url}`, { at: this.clock(), referrer: normalizeModifierURL(referrer) });
+    return true;
+  }
+
+  shouldSkip(item) {
+    this.prune();
+    const downloadID = item?.id;
+    if (Number.isInteger(downloadID) && this.downloadIDs.has(downloadID)) return true;
+    const tabId = item?.tabId;
+    const url = normalizeModifierURL(item?.url || item?.finalUrl);
+    if (!url) return false;
+    const hasTab = Number.isInteger(tabId) && tabId >= 0;
+    let key = hasTab ? `${tabId}\n${url}` : null;
+    if (hasTab && !this.clicks.has(key)) return false;
+    if (!hasTab) {
+      const referrer = normalizeModifierURL(item?.referrer);
+      const matching = [...this.clicks].filter(([candidate, click]) =>
+        candidate.endsWith(`\n${url}`) && (!referrer || click.referrer === referrer ||
+          (click.referrer && `${new URL(click.referrer).origin}/` === referrer)),
+      );
+      if (matching.length === 1) key = matching[0][0];
+    }
+    if (!key || !this.clicks.has(key)) return false;
+    const startedAt = Date.parse(item?.startTime);
+    if (startedAt < this.clicks.get(key).at - 500) return false;
+    this.clicks.delete(key);
+    if (Number.isInteger(downloadID) && downloadID >= 0) {
+      this.downloadIDs.set(downloadID, this.clock());
+    }
+    return true;
+  }
+
+  clearTab(tabId) {
+    const prefix = `${tabId}\n`;
+    for (const key of this.clicks.keys()) {
+      if (key.startsWith(prefix)) this.clicks.delete(key);
+    }
+  }
+
+  prune() {
+    const now = this.clock();
+    for (const [key, click] of this.clicks) {
+      if (now - click.at > 15_000) this.clicks.delete(key);
+    }
+    for (const [id, timestamp] of this.downloadIDs) {
+      if (now - timestamp > 60 * 60 * 1000) this.downloadIDs.delete(id);
+    }
+  }
+}
+
 export function shouldTakeover(item, storedSettings, explicit = false) {
   const settings = normalizeSettings(storedSettings, DEFAULT_SETTINGS);
   if (!settings.takeoverEnabled && !explicit) return { takeOver: false, reason: "disabled" };

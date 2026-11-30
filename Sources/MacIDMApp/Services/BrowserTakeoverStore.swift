@@ -153,6 +153,7 @@ enum BrowserTakeoverError: LocalizedError {
     case takeoverNotFound
     case invalidState
     case abandoned
+    case resourceUnavailable
     /// The user dismissed the confirmation choosing to also cancel the paused
     /// browser download (as opposed to handing it back to the browser).
     case userCancelledBrowser
@@ -173,6 +174,8 @@ enum BrowserTakeoverError: LocalizedError {
             String(localized: "浏览器接管状态不允许当前操作。")
         case .abandoned:
             String(localized: "该浏览器接管请求已被放弃，请使用新的请求标识重新提交。")
+        case .resourceUnavailable:
+            String(localized: "MacIDM 无法读取此资源，已请求 Chrome 继续原下载。")
         case .userCancelledBrowser:
             String(localized: "用户取消了接管，并要求同时取消浏览器下载。")
         }

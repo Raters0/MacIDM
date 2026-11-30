@@ -227,6 +227,10 @@ extension AppModel {
             // inspection already ran the extraction the download's live gate
             // would otherwise repeat a few seconds later.
             let youTubeInspector = YouTubeMediaInspector(liveStatusCache: .shared)
+            // yt-dlp runs here with no window open; the menu bar and status
+            // bar show it until it returns or throws.
+            let activityID = backgroundActivity.begin(.inspectingMedia, url: url)
+            defer { backgroundActivity.end(activityID) }
             inspection = try await youTubeInspector.inspect(
                 url: url,
                 requestContext: requestContext,

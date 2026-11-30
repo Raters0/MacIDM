@@ -103,6 +103,22 @@ test("download is paused first and only cancelled after the App task exists", as
   ]);
 });
 
+test("Option skip leaves the browser download untouched on create and metadata changes", async () => {
+  const { calls, controller, item } = harness([]);
+  const uiOptions = [];
+  controller.downloads.setUiOptions = async (options) => {
+    uiOptions.push(options);
+  };
+  controller.takeoverSkipProvider = () => true;
+
+  await controller.handleCreated(item);
+  await controller.handleCreated({ ...item, finalUrl: "https://cdn.example.com/archive.zip" });
+
+  assert.deepEqual(calls, []);
+  assert.deepEqual(uiOptions, [{ enabled: true }, { enabled: true }]);
+  assert.equal(item.paused, false);
+});
+
 test("successful takeover keeps the download-UI hidden", async () => {
   const { calls, controller, item } = harness([
     {
@@ -1127,4 +1143,29 @@ test("user cancel recovery retains an erase failure and finishes without an App 
   assert.equal((await storage.local.get('pendingTakeovers')).pendingTakeovers.length,0);
   assert.equal(calls.filter(c=>c==='cancel').length,1);
   assert.equal(calls.filter(c=>c.startsWith('download.')).length,1);
+});
+
+test("abandoned takeover handed back to Chrome is not re-entered by subsequent onChanged updates", async () => {
+  const settings = { ...DEFAULT_SETTINGS, takeoverInteractive: true };
+  const responses = [
+    new ProtocolError("APP_START_TIMEOUT", "offline", true),
+    { type: "download.abandoned", payload: {} },
+  ];
+  const { calls, controller, item } = harness(responses, {}, settings);
+
+  await assert.rejects(controller.handleCreated(item), /offline/u);
+  assert.deepEqual(calls, ["pause", "download.enqueue", "download.abandon", "resume"]);
+
+  // Chrome 继续下载期间触发文件名/字节数/MIME/状态变化，不得重新暂停并再次请求 App。
+  item.filename = "/tmp/tbag053.pdf";
+  item.totalBytes = 1024 * 1024;
+  item.mime = "application/pdf";
+  await controller.handleChanged(item.id, {
+    filename: { current: item.filename },
+    totalBytes: { current: item.totalBytes },
+    mime: { current: item.mime },
+    state: { current: "in_progress" },
+  });
+
+  assert.deepEqual(calls, ["pause", "download.enqueue", "download.abandon", "resume"]);
 });

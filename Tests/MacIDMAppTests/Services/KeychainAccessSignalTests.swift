@@ -33,7 +33,7 @@ final class KeychainAccessSignalTests: XCTestCase {
         XCTAssertEqual(readThread.wasOnMainThread, false, "credential read ran on the main thread")
     }
 
-    func testNestedAccessesKeepTheSignalRaisedUntilTheLastOneReturns() async {
+    func testNestedAccessesKeepTheSignalRaisedUntilTheLastOneReturns() async throws {
         let signal = KeychainAccessSignal.shared
         let release = DispatchSemaphore(value: 0)
         let outer = Task {
@@ -42,6 +42,7 @@ final class KeychainAccessSignalTests: XCTestCase {
                 return "outer"
             }
         }
+        try await waitForInFlight(signal)
         let inner = await signal.access { "inner" }
         XCTAssertEqual(inner, "inner")
         XCTAssertTrue(signal.isInFlight, "inner access cleared the outer one's signal")

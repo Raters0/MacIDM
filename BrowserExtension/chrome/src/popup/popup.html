@@ -19,7 +19,13 @@
         <button id="cookie-authorize-shortcut" class="cookie-shortcut" type="button" hidden
                 data-i18n="popup.authorizeCookieShort" data-i18n-title="popup.cookieRowTitle"
                 title="点击授权站点 Cookie 并重新解析画质">授权 Cookie</button>
-        <span id="host-status" class="status-dot" role="status" data-i18n-aria="popup.connectionStatus" aria-label="连接状态"></span>
+        <!-- Connection capsule: colored dot + short state text; the remedy
+             (launch the App / install the Host) stays in the tooltip. The
+             visible text is the accessible name, so no aria-label here. -->
+        <span id="host-status" class="status-pill" role="status">
+          <span class="status-pill-dot" aria-hidden="true"></span>
+          <span id="host-status-label" data-i18n="popup.statusChecking">检查中</span>
+        </span>
         <!-- The ⋯ menu anchors to .app-header (position:relative); the button
              is the header's last flex child, so right:0 aligns the menu's
              right edge with the button's right edge. -->
@@ -39,8 +45,8 @@
           </label>
           <!-- Threshold inputs (disabled while governance is off): sizes are
                entered in KB and stored internally in bytes. The minimum
-               resource size stays plainly visible; the two fine-grained
-               thresholds go under the "threshold details" subheading. -->
+               resource size stays plainly visible; the two developer-facing
+               thresholds sit in the collapsed "Advanced" disclosure. -->
           <label class="menu-row threshold-row" data-i18n-title="popup.minSizeTitle">
             <span data-i18n="popup.minSizeLabel">最小资源体积</span>
             <span class="threshold-input-group">
@@ -48,7 +54,8 @@
               <span class="threshold-unit" aria-hidden="true">KB</span>
             </span>
           </label>
-          <div class="menu-subheading" data-i18n="popup.thresholdsSubheading">阈值细节</div>
+          <details class="menu-advanced" id="menu-advanced">
+          <summary data-i18n="popup.advancedSummary">高级</summary>
           <label class="menu-row threshold-row" data-i18n-title="popup.audioMinTitle">
             <span data-i18n="popup.audioMinLabel">诊断音频阈值</span>
             <span class="threshold-input-group">
@@ -62,6 +69,16 @@
               <input id="segment-max-input" class="threshold-input" type="number" min="0" max="65536" step="1" inputmode="numeric" aria-label="KB">
               <span class="threshold-unit" aria-hidden="true">KB</span>
             </span>
+          </label>
+          </details>
+          <!-- Order inside one resolution of the quality lists (Popup drawer and
+               in-page panel); stored as settings.qualityOrder. -->
+          <label class="menu-row" data-i18n-title="popup.qualityOrderTitle" title="兼容性优先：先列出任何 Mac 都能直接播放的编码（H.264）；按本机硬件解码：先列出这台 Mac 能硬件解码、体积更小的编码（如 AV1、H.265）">
+            <span data-i18n="popup.qualityOrderLabel">画质排序</span>
+            <select id="quality-order-select" class="menu-select">
+              <option value="compatibility" data-i18n="popup.qualityOrderCompatibility">兼容性优先</option>
+              <option value="hardware" data-i18n="popup.qualityOrderHardware">按本机硬件解码</option>
+            </select>
           </label>
           <label class="menu-row">
             <span data-i18n="popup.languageLabel">语言</span>
@@ -96,7 +113,7 @@
       </section>
 
       <section class="controls-section">
-        <button id="download-all" type="button" class="hairline" data-i18n="popup.downloadAllLinks">下载本页全部链接</button>
+        <button id="download-all" type="button" class="primary" data-i18n="popup.downloadAllLinks">下载本页全部链接</button>
       </section>
     </main>
     <script src="../shared/media-utils.js"></script>

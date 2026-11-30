@@ -16,6 +16,15 @@ enum BrowserBridgeStatus: Equatable {
         }
     }
 
+    var compactTitle: String {
+        switch self {
+        case .stopped: String(localized: "Chrome 未启动")
+        case .listening: String(localized: "Chrome 待连接")
+        case .connected: String(localized: "Chrome 已连接")
+        case .failed: String(localized: "Chrome 不可用")
+        }
+    }
+
     var isAvailable: Bool {
         switch self {
         case .listening, .connected: true

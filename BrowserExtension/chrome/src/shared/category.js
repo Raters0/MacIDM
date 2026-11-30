@@ -157,6 +157,21 @@
     );
   }
 
+  /// File-type badge (product-spec §4.0): a rounded square whose
+  /// `data-cat` selects the category color in CSS (14% fill, glyph in the
+  /// full color). Unknown names render as "other". Decorative: the row's
+  /// own text carries the format, so the badge is hidden from assistive
+  /// technology.
+  function createCategoryBadge(doc, category, glyphSize = 12) {
+    const safe = CATEGORIES.includes(category) ? category : "other";
+    const badge = doc.createElement("span");
+    badge.className = "cat-badge";
+    badge.setAttribute("data-cat", safe);
+    badge.setAttribute("aria-hidden", "true");
+    badge.innerHTML = categoryIconSVG(safe, glyphSize);
+    return badge;
+  }
+
   /// i18n key for the category's localized display name (e.g. "Archive").
   function categoryLabelKey(category) {
     const safe = CATEGORIES.includes(category) ? category : "other";
@@ -169,5 +184,6 @@
     categoryForCandidate,
     categoryIconSVG,
     categoryLabelKey,
+    createCategoryBadge,
   });
 })(globalThis);

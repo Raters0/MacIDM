@@ -74,7 +74,7 @@ extension SettingsView {
         ) {
             if model.sessionStore.sessions.isEmpty {
                 Text("尚未保存任何站点会话")
-                    .font(.caption)
+                    .font(AppTheme.Typography.caption)
                     .foregroundStyle(.secondary)
                     .padding(.vertical, 12)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -91,9 +91,9 @@ extension SettingsView {
         }
     }
 
-    /// Borderless expansion affordance at the end of the visible list.
-    /// Deliberately not an outlined button so it never competes with the
-    /// paste action or the ellipsis menus.
+    /// Inline text link at the end of the visible list. Deliberately not
+    /// an outlined button so it never competes with the paste action or
+    /// the ellipsis menus; the underline tracks the words only.
     var sessionDisclosureRow: some View {
         Button {
             sessionsExpanded.toggle()
@@ -105,14 +105,14 @@ extension SettingsView {
                     Text("显示另外 \(hiddenSessionCount) 个站点")
                 }
                 Image(systemName: sessionsExpanded ? "chevron.up" : "chevron.down")
-                    .font(.caption2.weight(.semibold))
+                    .font(.system(size: 9, weight: .semibold))
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(.vertical, 12)
-            .contentShape(Rectangle())
+            .font(AppTheme.Typography.body)
         }
-        .buttonStyle(DisclosureRowButtonStyle())
+        .buttonStyle(InlineLinkButtonStyle())
         .accessibilityValue(sessionsExpanded ? Text("已展开") : Text("已折叠"))
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     var clearSessionsButton: some View {
@@ -144,25 +144,26 @@ extension SettingsView {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(session.domain)
+                    .font(AppTheme.Typography.body)
                     .lineLimit(1)
                     .truncationMode(.middle)
                     .help(session.domain)
                 if session.lastAuthFailureAt != nil {
                     Text("可能已过期")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.warning)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.warningText)
                         .lineLimit(1)
                 }
                 if session.scheme == nil {
                     Text("来源协议未确认，重新捕获后才会复用")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.warning)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.warningText)
                         .lineLimit(1)
                 }
                 if model.sessionStore.domainsNeedingReauthorization.contains(session.domain) {
                     Text("未能存入钥匙串，本次运行后需重新粘贴")
-                        .font(.caption)
-                        .foregroundStyle(AppTheme.warning)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.warningText)
                         .lineLimit(1)
                 }
             }
@@ -172,7 +173,7 @@ extension SettingsView {
                 session.updatedAt,
                 format: .dateTime.month().day().hour().minute()
             )
-            .font(.caption)
+            .font(AppTheme.Typography.caption)
             .monospacedDigit()
             .foregroundStyle(.secondary)
             .lineLimit(1)
@@ -244,41 +245,45 @@ extension SettingsView {
             if settings.proxyEnabled {
                 rowDivider
                 settingRow("类型") {
-                    Picker("", selection: $settings.proxyKind) {
-                        Text("HTTP").tag(ProxyKind.http)
-                        Text("HTTPS").tag(ProxyKind.https)
-                        Text("SOCKS5").tag(ProxyKind.socks5)
+                    AppMenuPicker(
+                        selection: $settings.proxyKind,
+                        options: [ProxyKind.http, .https, .socks5],
+                        accessibilityLabel: "代理类型",
+                        width: 120
+                    ) { kind in
+                        switch kind {
+                        case .http: "HTTP"
+                        case .https: "HTTPS"
+                        case .socks5: "SOCKS5"
+                        }
                     }
-                    .labelsHidden()
-                    .accessibilityLabel("代理类型")
-                    .frame(width: 180)
-                    .pointerCursorOnHover()
                 }
                 rowDivider
                 settingRow("主机") {
                     TextField("", text: $settings.proxyHost, prompt: Text("如 127.0.0.1"))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AppFieldStyle())
                         .frame(width: 260)
                 }
                 rowDivider
                 settingRow("端口") {
-                    Stepper(value: $settings.proxyPort, in: 1...65_535) {
-                        Text("\(settings.proxyPort)")
-                            .monospacedDigit()
-                    }
-                    .pointerCursorOnHover()
+                    AppNumberStepper(
+                        value: $settings.proxyPort,
+                        in: 1...65_535,
+                        valueWidth: 44,
+                        accessibilityLabel: Text("端口")
+                    )
                 }
                 rowDivider
                 settingRow("用户名（可选）") {
                     TextField("", text: $settings.proxyUsername)
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AppFieldStyle())
                         .frame(width: 260)
                 }
                 if !settings.proxyUsername.isEmpty {
                     rowDivider
                     settingRow("密码") {
                         SecureField("", text: $proxyPassword)
-                            .textFieldStyle(.roundedBorder)
+                            .textFieldStyle(AppFieldStyle())
                             .frame(width: 260)
                     }
                     rowDivider
@@ -290,7 +295,7 @@ extension SettingsView {
                             .disabled(proxyPassword.isEmpty && !hasStoredProxyPassword)
                             if let message = proxyCredentialMessage {
                                 Text(message)
-                                    .font(.caption)
+                                    .font(AppTheme.Typography.caption)
                                     .foregroundStyle(.secondary)
                             }
                         }
@@ -301,9 +306,9 @@ extension SettingsView {
             if settings.proxyEnabled {
                 if settings.proxyConfiguration == nil {
                     Text("当前主机/端口无效，代理未生效。")
-                        .foregroundStyle(AppTheme.warning)
+                        .foregroundStyle(AppTheme.warningText)
                 } else {
-                    Text("仅支持 HTTP/HTTPS 代理的 Basic 认证；SOCKS5 尽力而为；Digest/NTLM/Kerberos 不支持。")
+                    Text("HTTP/HTTPS 代理仅支持基本认证（用户名和密码）；SOCKS5 代理尽力支持。")
                 }
             }
         }
@@ -330,31 +335,4 @@ extension SettingsView {
         }
     }
 
-}
-
-/// Borderless hover treatment for the saved-sites disclosure row: no
-/// outline, just a faint fill plus an accent-tinted label on hover, so the
-/// row reads as a list affordance instead of a peer of the outlined
-/// action buttons.
-struct DisclosureRowButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        DisclosureRowLabel(configuration: configuration)
-    }
-}
-
-struct DisclosureRowLabel: View {
-    let configuration: DisclosureRowButtonStyle.Configuration
-    @State private var isHovering = false
-
-    var body: some View {
-        configuration.label
-            .foregroundStyle(isHovering || configuration.isPressed ? AppTheme.accent : Color.primary)
-            .background(
-                RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
-                    .fill(Color.primary.opacity(isHovering || configuration.isPressed ? 0.04 : 0))
-            )
-            .contentShape(Rectangle())
-            .pointerCursorOnHover()
-            .onHover { isHovering = $0 }
-    }
 }

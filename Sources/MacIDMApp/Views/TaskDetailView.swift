@@ -32,24 +32,12 @@ struct TaskDetailView: View {
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
+                    // Speed and remaining time, formerly a caption row under
+                    // the total progress bar, now live in these tiles.
+                    statTiles
                     if task.status.showsTransferProgress {
                         section("总进度") {
                             totalProgressContent
-                            if task.status == .running {
-                                HStack {
-                                    Text(DisplayFormatting.speed(task.bytesPerSecond))
-                                    Spacer()
-                                    if task.bytesPerSecond > 0, let total = task.totalBytes, total > task.receivedBytes
-                                    {
-                                        Text(
-                                            "剩余约 \(DisplayFormatting.duration(Double(total - task.receivedBytes) / task.bytesPerSecond))"
-                                        )
-                                    }
-                                }
-                                .font(.caption)
-                                .monospacedDigit()
-                                .foregroundStyle(.secondary)
-                            }
                         }
                     }
                     if task.status.isActive && !task.speedHistory.isEmpty {
@@ -92,6 +80,8 @@ struct TaskDetailView: View {
                         }
                         .padding(.top, 12)
                     }
+                    // Whole header row toggles, with hover feedback.
+                    .disclosureGroupStyle(RowDisclosureGroupStyle())
                     .font(.callout)
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -111,61 +101,116 @@ struct TaskDetailView: View {
     // MARK: - Header
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(task.displayName(redacted: model.settings.redactFilenames))
-                .font(.title3.bold())
-                .lineLimit(2)
-                .textSelection(.enabled)
-                .help(task.displayName(redacted: model.settings.redactFilenames))
-            HStack {
-                StatusLabel(status: task.status)
-                Spacer()
-                Text(DisplayFormatting.byteCount(task.totalBytes ?? task.receivedBytes))
-                    .foregroundStyle(.secondary)
-                    .monospacedDigit()
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.md) {
+            // Hero row: thumbnail or category badge, then the name over the
+            // status line. The size moved into the stat tiles below.
+            HStack(alignment: .center, spacing: AppTheme.Spacing.md) {
+                TaskHeaderVisual(
+                    taskID: task.id,
+                    category: task.category,
+                    fileURL: FileThumbnailPolicy.requestURL(for: task)
+                )
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.xs) {
+                    Text(task.displayName(redacted: model.settings.redactFilenames))
+                        .font(AppTheme.Typography.title)
+                        .lineLimit(2)
+                        .textSelection(.enabled)
+                        .help(task.displayName(redacted: model.settings.redactFilenames))
+                    statusLine
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
-            .font(.callout)
             if showsFileActions {
                 fileActions
             } else if !task.isCLIManaged {
-                HStack(spacing: 12) {
+                // Resume is the only filled button; pause and cancel stay
+                // quiet so at most one prominent control shows at a time.
+                HStack(spacing: AppTheme.Spacing.sm) {
                     if [.queued, .probing, .running, .verifying].contains(task.status) {
                         Button("暂停") { model.pause(task.id) }
+                            .buttonStyle(FlatHoverButtonStyle())
                     }
                     if [.paused, .cancelled].contains(task.status) {
                         Button("继续") { model.resume(task.id) }
+                            .buttonStyle(FlatHoverButtonStyle(prominent: true))
                     }
                     if [.queued, .probing, .running, .paused].contains(task.status) {
                         Button("取消") { model.cancel(task.id) }
+                            .buttonStyle(FlatHoverButtonStyle())
                     }
                 }
-                .buttonStyle(.bordered)
+                .font(AppTheme.Typography.body)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    /// Attention and waiting states get the tinted pill; quiet states keep
+    /// the existing icon-and-text status label.
+    @ViewBuilder
+    private var statusLine: some View {
+        if StatusPillPresentation.showsPill(for: task.status) {
+            StatusPill(status: task.status)
+        } else {
+            StatusLabel(status: task.status)
+                .font(AppTheme.Typography.body)
+        }
+    }
+
+    // MARK: - Stat tiles
+
+    /// Live numbers as raised tiles; values come straight from `task`, so
+    /// whatever already refreshes the detail pane refreshes them too.
+    @ViewBuilder
+    private var statTiles: some View {
+        let stats = TaskDetailStatsPresentation.stats(for: task)
+        if !stats.isEmpty {
+            HStack(alignment: .center, spacing: AppTheme.Spacing.md) {
+                ForEach(Array(stats.enumerated()), id: \.element.id) { index, stat in
+                    if index > 0 {
+                        Rectangle()
+                            .fill(Color.primary.opacity(0.10))
+                            .frame(width: 1, height: 26)
+                    }
+                    DetailStatTile(label: statLabel(stat.kind), value: stat.value)
+                }
+            }
+            .padding(.vertical, AppTheme.Spacing.xs)
+        }
+    }
+
+    private func statLabel(_ kind: TaskDetailStat.Kind) -> LocalizedStringKey {
+        switch kind {
+        case .speed: "速度"
+        case .remaining: "剩余时间"
+        case .size: "大小"
+        case .received: "已下载"
+        case .duration: "下载耗时"
+        case .averageSpeed: "平均速度"
+        }
+    }
+
     // MARK: - Section scaffolding
 
-    /// Section styling per the flat-card reference: a prominent dark
-    /// title, then the content in a hairline-outlined box with breathing
-    /// room; inner dividers stay inset from the box edges.
+    /// Layered-card section (product-spec §4.0): a section title, then the
+    /// content on a solid raised fill with no outline; hierarchy reads by
+    /// lightness. Inner dividers stay inset hairlines.
     private func section<Content: View>(
         _ title: LocalizedStringKey,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.sm) {
             Text(title)
-                .font(.callout.weight(.semibold))
+                .font(AppTheme.Typography.sectionTitle)
                 .foregroundStyle(Color.primary)
             VStack(alignment: .leading, spacing: 10) {
                 content()
             }
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .overlay(
-                RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                    .stroke(Color.primary.opacity(0.10), lineWidth: 1)
+            .background(
+                AppTheme.surfaceRaised,
+                in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
             )
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -184,12 +229,12 @@ struct TaskDetailView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            AppTheme.warning.opacity(0.08),
+            AppTheme.warningNoticeFill,
             in: RoundedRectangle(cornerRadius: AppTheme.cardRadius)
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.cardRadius)
-                .stroke(AppTheme.warning.opacity(0.25), lineWidth: 1)
+                .stroke(AppTheme.warningNoticeStroke, lineWidth: 1)
         )
     }
 
@@ -205,12 +250,12 @@ struct TaskDetailView: View {
         .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            AppTheme.warning.opacity(0.08),
+            AppTheme.warningNoticeFill,
             in: RoundedRectangle(cornerRadius: AppTheme.cardRadius)
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.cardRadius)
-                .stroke(AppTheme.warning.opacity(0.25), lineWidth: 1)
+                .stroke(AppTheme.warningNoticeStroke, lineWidth: 1)
         )
     }
 
@@ -484,9 +529,14 @@ struct TaskDetailView: View {
             task.errorCode.map { ErrorPresentation.describe(code: $0, fallbackMessage: message) }
             ?? ErrorPresentation.Friendly(title: String(localized: "下载错误"), message: message)
         return VStack(alignment: .leading, spacing: 8) {
-            Label(friendly.title, systemImage: "exclamationmark.triangle.fill")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(AppTheme.danger)
+            Label {
+                Text(friendly.title)
+                    .foregroundStyle(AppTheme.dangerText)
+            } icon: {
+                Image(systemName: "exclamationmark.triangle.fill")
+                    .foregroundStyle(AppTheme.danger)
+            }
+            .font(.subheadline.weight(.semibold))
             Text(friendly.message)
                 .font(.callout)
                 .lineLimit(3)
@@ -502,19 +552,19 @@ struct TaskDetailView: View {
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
-            if !task.isCLIManaged {
-                errorActionButtons
-            }
+            errorActionButtons
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
+        // Light: faint red tint + red hairline. Dark: neutral card (the
+        // red lives in the icon and title only).
         .background(
-            AppTheme.danger.opacity(0.05),
+            AppTheme.dangerNoticeFill,
             in: RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.cardRadius, style: .continuous)
-                .stroke(AppTheme.danger.opacity(0.25), lineWidth: 1)
+                .stroke(AppTheme.dangerNoticeStroke, lineWidth: 1)
         )
     }
 
@@ -534,10 +584,8 @@ struct TaskDetailView: View {
         return fallbackCategories.contains(task.errorCategory ?? "unknown")
     }
 
-    /// Context-specific action buttons derived from the stored error
-    /// category: retry / paste cookie / resubmit / reduce parallelism.
     /// Styled with the app's flat hairline language instead of the system
-    /// bordered control, so they sit quietly inside the danger card.
+    /// bordered control, so the actions sit quietly inside the danger card.
     @ViewBuilder
     private var errorActionButtons: some View {
         let actions = availableErrorActions
@@ -558,12 +606,28 @@ struct TaskDetailView: View {
         .padding(.top, 2)
     }
 
+    /// The failure panel's fixed actions come first: retry, open the
+    /// original page, export a redacted diagnostics bundle. Context-specific
+    /// recovery (paste cookie / resubmit / reduce parallelism / yt-dlp)
+    /// follows. CLI-managed tasks keep only the read-only actions because
+    /// their control plane stays in the terminal.
     private var availableErrorActions: [DetailErrorAction] {
         let retryableStatuses: [AppTaskStatus] = [.failed, .needsRestart, .storageError, .paused]
         var actions: [DetailErrorAction] = []
-        if retryableStatuses.contains(task.status) {
+        if !task.isCLIManaged, retryableStatuses.contains(task.status) {
             actions.append(DetailErrorAction(id: "retry", title: "重试") { model.resume(task.id) })
         }
+        if task.sourcePageURL != nil {
+            actions.append(
+                DetailErrorAction(id: "openPage", title: "打开原网页") {
+                    model.openSourcePage(task.id)
+                })
+        }
+        actions.append(
+            DetailErrorAction(id: "diagnostics", title: "导出诊断包…") {
+                model.exportDiagnostics(task.id)
+            })
+        guard !task.isCLIManaged else { return actions }
         if task.errorCategory == "authentication" {
             actions.append(
                 DetailErrorAction(id: "cookie", title: "粘贴 Cookie") {
@@ -686,17 +750,21 @@ struct TaskDetailView: View {
         }
     }
 
+    /// Secondary caption-size label; the fixed minimum width keeps the value
+    /// column aligned across rows whatever the label length.
     private func rowLabel(_ text: LocalizedStringKey) -> some View {
         Text(text)
-            .font(.callout)
+            .font(AppTheme.Typography.caption)
             .foregroundStyle(.secondary)
+            .frame(minWidth: 44, alignment: .leading)
+            .padding(.top, 2)
     }
 
     private func detailRow(_ label: LocalizedStringKey, _ value: String) -> some View {
         GridRow(alignment: .top) {
             rowLabel(label)
             Text(value)
-                .font(.callout)
+                .font(AppTheme.Typography.body)
                 .lineLimit(3)
                 .truncationMode(.middle)
                 .help(value)

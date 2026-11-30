@@ -233,8 +233,20 @@
   /// Unified codec family names (matching the App's MediaVariantLabel):
   /// only the family is shown; FourCC details like avc1.640033 stay out of
   /// the presentation layer. Unknown codecs return "".
+  /// A CODECS list names the video track first by convention, but some
+  /// sites (X/Twitter HLS: "mp4a.40.2,avc1.640020") list audio first, so
+  /// the first video entry wins; otherwise the first entry decides.
   function codecFamily(codecs) {
-    const primary = String(codecs ?? "").split(",")[0].trim().toLowerCase();
+    const families = String(codecs ?? "").split(",").map(singleCodecFamily);
+    // An unrecognized first entry ("vp8,opus") is an unknown video codec:
+    // the audio family must not stand in for it.
+    return families.find((family) => VIDEO_CODEC_FAMILIES.has(family)) ?? families[0] ?? "";
+  }
+
+  const VIDEO_CODEC_FAMILIES = new Set(["H.264", "H.265", "AV1", "VP9"]);
+
+  function singleCodecFamily(codec) {
+    const primary = String(codec ?? "").trim().toLowerCase();
     if (!primary) return "";
     if (primary.startsWith("avc1")) return "H.264";
     if (primary.startsWith("hev1") || primary.startsWith("hvc1")) return "H.265";

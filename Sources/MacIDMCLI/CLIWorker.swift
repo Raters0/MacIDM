@@ -94,6 +94,15 @@ enum CLIWorker {
             } else {
                 published = result
             }
+            // Browser-equivalent quarantine and "Where from" metadata
+            // (technical-spec §3.9). Best effort: the CLI worker has no
+            // ordinary log, so a failed attribute write is dropped and never
+            // fails the completed download.
+            DownloadProvenanceMetadata.apply(
+                to: published.destination,
+                downloadURL: url.absoluteString,
+                referrerURL: nil
+            )
             _ = try store.mutate(id) {
                 $0.status = .completed
                 $0.desiredAction = .run

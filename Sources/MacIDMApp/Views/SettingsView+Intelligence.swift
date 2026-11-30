@@ -18,27 +18,33 @@ extension SettingsView {
             }
             if let logURL = model.takeoverLogURL {
                 rowDivider
+                // Same title and description as the take-over log row under
+                // 高级与关于 → 诊断与日志; this one reveals the file in Finder,
+                // that one opens the in-app viewer.
                 settingRow(
                     "接管日志",
-                    description: "记录浏览器接管的判定过程",
+                    description: "浏览器下载接管的判定过程。",
                     controlColumnWidth: SettingsMetrics.mediumControlColumn
                 ) {
                     Button("在访达中显示") {
                         NSWorkspace.shared.activateFileViewerSelecting([logURL])
                     }
+                    .buttonStyle(InlineLinkButtonStyle())
                 }
             }
         } footer: {
             if case .failed(let message) = model.browserBridgeStatus {
                 Text(message)
-                    .foregroundStyle(AppTheme.warning)
+                    .foregroundStyle(AppTheme.warningText)
             }
         }
     }
 
     var semanticTitleSection: some View {
-        settingsSection("智能命名辅助（实验性）") {
-            toggleRow("启用语义判断服务", isOn: $settings.semanticTitleEnabled)
+        // Untitled card: the "智能命名" page header right above already
+        // names it and carries the 实验性 badge.
+        settingsSection("智能命名辅助（实验性）", showsTitle: false) {
+            toggleRow("启用智能命名", isOn: $settings.semanticTitleEnabled)
                 .onChange(of: settings.semanticTitleEnabled) { enabled in
                     // 首次启用且未填地址：按当前服务商预设填充地址与模型。
                     guard enabled,
@@ -51,14 +57,14 @@ extension SettingsView {
             if settings.semanticTitleEnabled {
                 rowDivider
                 settingRow("服务商") {
-                    Picker("", selection: $settings.semanticTitleProvider) {
-                        ForEach(SemanticTitleProviderPreset.all) { preset in
-                            Text(preset.displayName).tag(preset.id)
-                        }
+                    AppMenuPicker(
+                        selection: $settings.semanticTitleProvider,
+                        options: SemanticTitleProviderPreset.all.map(\.id),
+                        accessibilityLabel: "服务商",
+                        width: 220
+                    ) { id in
+                        SemanticTitleProviderPreset.preset(id: id)?.displayName ?? id
                     }
-                    .labelsHidden()
-                    .frame(width: 220)
-                    .pointerCursorOnHover()
                     .onChange(of: settings.semanticTitleProvider) { raw in
                         // 切换服务商即按预设覆盖地址与模型。
                         if let preset = SemanticTitleProviderPreset.preset(id: raw) {
@@ -70,7 +76,7 @@ extension SettingsView {
                 rowDivider
                 settingRow("API 地址") {
                     TextField("", text: $settings.semanticTitleEndpoint, prompt: Text("https://…"))
-                        .textFieldStyle(.roundedBorder)
+                        .textFieldStyle(AppFieldStyle())
                         .frame(maxWidth: .infinity)
                 }
                 rowDivider
@@ -85,7 +91,7 @@ extension SettingsView {
                     }
                 }
                 rowDivider
-                settingRow("API KEY") {
+                settingRow("API KEY", description: "只保存在本机钥匙串。") {
                     semanticAdornedField {
                         Group {
                             if showSemanticKey {
@@ -119,7 +125,7 @@ extension SettingsView {
                         }
                         if let semanticToolMessage {
                             Text(semanticToolMessage)
-                                .font(.caption)
+                                .font(AppTheme.Typography.caption)
                                 .foregroundStyle(.secondary)
                                 .lineLimit(1)
                                 .truncationMode(.tail)
@@ -131,20 +137,18 @@ extension SettingsView {
             if settings.semanticTitleEnabled {
                 if settings.semanticTitleEndpoint.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text("请选择服务商或填写 API 地址。")
-                        .foregroundStyle(AppTheme.warning)
+                        .foregroundStyle(AppTheme.warningText)
                 } else if settings.semanticTitleModel.trimmingCharacters(in: .whitespaces).isEmpty {
                     Text("请填写模型 id。")
-                        .foregroundStyle(AppTheme.warning)
+                        .foregroundStyle(AppTheme.warningText)
                 } else if !hasStoredSemanticKey {
-                    Text("在 API KEY 输入框粘贴 KEY（自动保存到本机钥匙串）后生效。")
-                        .foregroundStyle(AppTheme.warning)
+                    Text("粘贴 API KEY 后生效。")
+                        .foregroundStyle(AppTheme.warningText)
                 } else {
-                    Text("确认窗口先按常规规则给出文件名，仲裁结果仅在高置信时覆盖为建议名，用户编辑永远优先。上送内容仅限候选标题字符串与页面标题，不含媒体 URL、Cookie 或其他凭据。")
+                    semanticTitleFooter
                 }
             } else {
-                Text(
-                    "开启后选择服务商（自动填充地址与模型）并粘贴 API KEY（只存本机钥匙串，可点眼睛图标查看，可下拉获取模型列表、测试连接）。关闭或不可用时完全使用本地命名规则。"
-                )
+                semanticTitleFooter
             }
         }
         .onAppear {
@@ -175,6 +179,10 @@ extension SettingsView {
         }
     }
 
+    var semanticTitleFooter: Text {
+        Text("只在把握较高时替换文件名，你的修改始终优先；只发送候选标题和页面标题，不发送链接、Cookie 或其他凭据。")
+    }
+
     var hasStoredSemanticKey: Bool {
         model.semanticTitleKeychainStore
             .loadPassword(username: SemanticTitleService.keychainAccount) != nil
@@ -182,7 +190,7 @@ extension SettingsView {
 
     /// 自绘「输入框 + 尾部图标」容器：图标占位是实底（与输入框同底色），
     /// 输入文字到图标前截止，不会从图标下方穿过（透明 overlay 的老问题）。
-    /// 视觉对齐系统 `.roundedBorder`：text 背景色 + 分隔线描边。
+    /// 外观与其他输入框统一（`AppField`）。
     func semanticAdornedField<
         Field: View,
         Adornment: View
@@ -197,13 +205,7 @@ extension SettingsView {
             adornment()
                 .padding(.horizontal, 6)
         }
-        .frame(height: 23)
-        .background(Color(nsColor: .textBackgroundColor))
-        .cornerRadius(5)
-        .overlay(
-            RoundedRectangle(cornerRadius: 5)
-                .strokeBorder(Color(nsColor: .separatorColor), lineWidth: 1)
-        )
+        .appFieldChrome()
     }
 
     /// 「模型」字段内的下拉：首次点开是「获取模型列表」，拉取后变成候选菜单。
@@ -230,8 +232,10 @@ extension SettingsView {
             if isFetchingSemanticModels {
                 ProgressView().controlSize(.mini)
             } else {
+                // Same glyph as AppMenuPicker so the model field reads like
+                // the other pop-ups.
                 Image(systemName: "chevron.up.chevron.down")
-                    .font(.system(size: 9, weight: .light))
+                    .font(.system(size: 10, weight: .semibold))
                     .foregroundStyle(.secondary)
             }
         }

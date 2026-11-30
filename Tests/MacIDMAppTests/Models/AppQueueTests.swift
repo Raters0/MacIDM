@@ -62,6 +62,35 @@ final class AppQueueTests: XCTestCase {
         XCTAssertFalse(queue.scheduleSaysActive(at: date(dayOffset: 2, minute: 12 * 60)))
     }
 
+    func testNextScheduleEventFindsStartAndStopAcrossMidnight() {
+        let queue = schedule(start: 22 * 60, stop: 6 * 60)
+        let start = queue.nextScheduleEvent(after: date(dayOffset: 0, minute: 12 * 60))
+        XCTAssertEqual(start?.kind, .start)
+        XCTAssertEqual(start?.date, date(dayOffset: 0, minute: 22 * 60))
+
+        let stop = queue.nextScheduleEvent(after: date(dayOffset: 0, minute: 23 * 60))
+        XCTAssertEqual(stop?.kind, .stop)
+        XCTAssertEqual(stop?.date, date(dayOffset: 1, minute: 6 * 60))
+    }
+
+    func testNextScheduleEventSkipsUnselectedDays() {
+        let queue = schedule(days: 0b0000001, start: 8 * 60, stop: 9 * 60)
+        let next = queue.nextScheduleEvent(after: date(dayOffset: 1, minute: 12 * 60))
+        XCTAssertEqual(next?.kind, .start)
+        XCTAssertEqual(next?.date, date(dayOffset: 7, minute: 8 * 60))
+        XCTAssertNil(AppQueue(name: "无日期", scheduleEnabled: true, scheduleDays: 0).nextScheduleEvent(after: Date()))
+    }
+
+    func testOvernightWindowContinuesIntoAnUnselectedDay() {
+        let queue = schedule(days: 0b0000001, start: 22 * 60, stop: 6 * 60)
+        XCTAssertFalse(queue.scheduleSaysActive(at: date(dayOffset: 0, minute: 5 * 60)))
+        XCTAssertTrue(queue.scheduleSaysActive(at: date(dayOffset: 1, minute: 5 * 60)))
+        XCTAssertEqual(
+            queue.nextScheduleEvent(after: date(dayOffset: 0, minute: 23 * 60)),
+            AppQueue.ScheduleEvent(date: date(dayOffset: 1, minute: 6 * 60), kind: .stop)
+        )
+    }
+
     func testConcurrencyIsClampedToSupportedRange() {
         let small = AppQueue(name: "a", concurrency: 0)
         let large = AppQueue(name: "b", concurrency: 999)

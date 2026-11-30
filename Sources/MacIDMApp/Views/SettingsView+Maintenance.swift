@@ -14,7 +14,7 @@ extension SettingsView {
                 HStack(spacing: 8) {
                     if let result = model.ytdlpManager.checkResult {
                         Text(checkResultText(result))
-                            .font(.caption)
+                            .font(AppTheme.Typography.caption)
                             .foregroundStyle(checkResultColor(result))
                     }
                     if model.ytdlpManager.isChecking {
@@ -50,11 +50,11 @@ extension SettingsView {
                             Text(
                                 "\(DisplayFormatting.byteCount(progress.receivedBytes)) / \(DisplayFormatting.byteCount(progress.totalBytes))"
                             )
-                            .font(.caption)
+                            .font(AppTheme.Typography.caption)
                             .monospacedDigit()
                         } else {
                             Text("已下载 \(DisplayFormatting.byteCount(progress.receivedBytes))")
-                                .font(.caption)
+                                .font(AppTheme.Typography.caption)
                                 .monospacedDigit()
                         }
                     }
@@ -66,14 +66,14 @@ extension SettingsView {
     }
 
     var generalSection: some View {
-        settingsSection("通用") {
+        // Untitled card: the "通用" page header right above already names it.
+        settingsSection("通用", showsTitle: false) {
             settingRow(
                 "语言",
                 description: "切换后应用将重新启动。",
                 controlColumnWidth: SettingsMetrics.mediumControlColumn
             ) {
-                Picker(
-                    "",
+                AppMenuPicker(
                     selection: Binding(
                         get: { settings.languagePreference },
                         set: { newValue in
@@ -81,33 +81,51 @@ extension SettingsView {
                                 pendingLanguage = newValue
                             }
                         }
-                    )
-                ) {
-                    ForEach(AppLanguage.allCases) { language in
-                        Text(language.title).tag(language)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .accessibilityLabel("语言")
-                .fixedSize()
-                .pointerCursorOnHover()
+                    ),
+                    options: AppLanguage.allCases,
+                    accessibilityLabel: "语言",
+                    width: 160
+                ) { $0.title }
             }
             rowDivider
-            toggleRow("App 激活时检测剪贴板中的下载链接", isOn: $settings.clipboardAutoDetect)
+            toggleRow("切换到 MacIDM 时检测剪贴板中的下载链接", isOn: $settings.clipboardAutoDetect)
             rowDivider
             toggleRow(
                 "持续监测剪贴板中的下载链接",
                 description: "在其他应用里复制下载链接时立即弹出确认窗口，无需切换到本应用；本应用处于前台时不会触发。",
                 isOn: $settings.clipboardWatch
             )
-            rowDivider
-            toggleRow(
-                "仅对文件和媒体链接弹出",
-                description: "只在复制的是文件、视频/音频或支持的视频网站链接时弹出；复制普通网页链接不打扰。",
-                isOn: $settings.clipboardWatchFilesOnly
-            )
-            .disabled(!settings.clipboardWatch)
+            // A sub-option of 「持续监测」, shown only while watching is on, as
+            // a checkbox tucked under its parent with no divider (the macOS
+            // System Settings pattern). A second full-size switch on its own
+            // divided row read as an unrelated, peer setting; shown disabled
+            // it kept its "on" look and read as a stuck switch.
+            if settings.clipboardWatch {
+                // Box and text laid out separately so the description hangs
+                // under the label, not under the box (a checkbox label wraps
+                // its second line back to the box's edge). The text toggles
+                // the option too, like a native checkbox label.
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
+                    Toggle("仅对文件和媒体链接弹出", isOn: $settings.clipboardWatchFilesOnly)
+                        .toggleStyle(.checkbox)
+                        .labelsHidden()
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("仅对文件和媒体链接弹出")
+                            .font(AppTheme.Typography.body)
+                        Text("只在复制的是文件、视频/音频或支持的视频网站链接时弹出；复制普通网页链接不打扰。")
+                            .font(AppTheme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { settings.clipboardWatchFilesOnly.toggle() }
+                    .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                // Tuck the sub-option a little closer to its parent row.
+                .padding(.top, -AppTheme.Spacing.xs)
+                .pointerCursorOnHover()
+            }
             rowDivider
             launchAtLoginRow
             rowDivider
@@ -125,13 +143,15 @@ extension SettingsView {
             rowDivider
             settingRow(
                 "首次使用引导",
-                description: onboardingRowDescription,
+                description: "重新查看安装扩展、授权浏览器等入门步骤。",
                 controlColumnWidth: SettingsMetrics.mediumControlColumn
             ) {
                 Button("重新显示…") {
                     settings.hasCompletedOnboarding = false
                 }
             }
+        } footer: {
+            EmptyView()
         }
     }
 
@@ -139,17 +159,14 @@ extension SettingsView {
     /// 它触发的操作；录制框清空即表示该动作不挂任何全局快捷键。注册动作由
     /// AppModel 跟着设置变化即时同步，这里只负责录入与冲突反馈。
     var shortcutsSection: some View {
-        settingsSection("快捷键") {
-            toggleRow(
-                "启用全局快捷键",
-                description: "关闭后所有已录制的组合键立即失效。",
-                isOn: $settings.globalHotKeyEnabled
-            )
+        // Untitled card: the "快捷键" page header right above already names it.
+        settingsSection("快捷键", showsTitle: false) {
+            toggleRow("启用全局快捷键", isOn: $settings.globalHotKeyEnabled)
             rowDivider
             settingRow(
                 "呼出新建下载",
                 description: shortcutRowDescription,
-                controlColumnWidth: 300
+                controlColumnWidth: SettingsMetrics.shortcutControlColumn
             ) {
                 HStack(spacing: 8) {
                     GlobalHotKeyRecorder(combo: $settings.globalHotKeyCombo) { isRecording in
@@ -168,6 +185,8 @@ extension SettingsView {
                     .fixedSize()
                 }
             }
+        } footer: {
+            EmptyView()
         }
     }
 
@@ -181,16 +200,6 @@ extension SettingsView {
         return "在任意应用中按下组合键即可弹出新建下载窗口；剪贴板里是链接时自动填入。点输入框后按组合键录制，Esc 取消。"
     }
 
-    var onboardingRowDescription: LocalizedStringKey {
-        if !settings.globalHotKeyEnabled {
-            return "全局快捷键已关闭。"
-        }
-        if let combo = settings.globalHotKeyCombo {
-            return "全局快捷键 \(combo.displayString) 可随时呼出新建下载。"
-        }
-        return "未设置全局快捷键，可在「快捷键」页录制。"
-    }
-
     var diagnosticsSection: some View {
         settingsSection("诊断与日志") {
             settingRow(
@@ -198,11 +207,12 @@ extension SettingsView {
                 description: "下载、引擎与桥接的运行记录。",
                 controlColumnWidth: SettingsMetrics.mediumControlColumn
             ) {
-                HStack(spacing: 8) {
-                    Button("查看日志…") {
-                        LogWindowPresenter.shared.showAppLog(settings: settings)
-                    }
+                // Opens a viewer window rather than changing a setting, so it
+                // reads as a text link, like the take-over log row below.
+                Button("查看日志…") {
+                    LogWindowPresenter.shared.showAppLog(settings: settings)
                 }
+                .buttonStyle(InlineLinkButtonStyle())
             }
             rowDivider
             settingRow(
@@ -210,14 +220,13 @@ extension SettingsView {
                 description: "浏览器下载接管的判定过程。",
                 controlColumnWidth: SettingsMetrics.mediumControlColumn
             ) {
-                HStack(spacing: 8) {
-                    Button("查看接管日志…") {
-                        LogWindowPresenter.shared.showTakeoverLog(
-                            logURL: model.takeoverLogURL,
-                            settings: settings
-                        )
-                    }
+                Button("查看接管日志…") {
+                    LogWindowPresenter.shared.showTakeoverLog(
+                        logURL: model.takeoverLogURL,
+                        settings: settings
+                    )
                 }
+                .buttonStyle(InlineLinkButtonStyle())
             }
         }
     }
@@ -273,9 +282,10 @@ extension SettingsView {
     /// The status line sits under the button so long English labels never
     /// squeeze the button text into a column.
     var updateCheckRow: some View {
+        // No row description: the "自动检查新版本" toggle right below already
+        // states the once-a-day cadence.
         settingRow(
             "软件更新",
-            description: "自动检查每天最多一次。",
             controlColumnWidth: SettingsMetrics.wideControlColumn
         ) {
             VStack(alignment: .trailing, spacing: 4) {
@@ -285,7 +295,7 @@ extension SettingsView {
                 .fixedSize()
                 if let text = updateStatusText(model.updateEngine.state) {
                     Text(text)
-                        .font(.caption)
+                        .font(AppTheme.Typography.caption)
                         .foregroundStyle(updateStatusColor(model.updateEngine.state))
                         .multilineTextAlignment(.trailing)
                         .fixedSize(horizontal: false, vertical: true)

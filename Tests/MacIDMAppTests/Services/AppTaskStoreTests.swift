@@ -44,6 +44,7 @@ final class AppTaskStoreTests: XCTestCase {
         task.categoryOverride = .video
         task.priority = 7
         task.activeTransferDuration = 42.5
+        task.siteCredentialID = UUID()
 
         try store.save([task])
         let loaded = try XCTUnwrap(store.load().first)
@@ -62,6 +63,7 @@ final class AppTaskStoreTests: XCTestCase {
         XCTAssertEqual(loaded.priority, 7)
         XCTAssertEqual(loaded.speedHistory, task.speedHistory)
         XCTAssertEqual(loaded.activeTransferDuration, 42.5, accuracy: 0.001)
+        XCTAssertEqual(loaded.siteCredentialID, task.siteCredentialID)
     }
 
     func testRoundTripPersistsSiteAdapterResumeIdentity() throws {
@@ -631,6 +633,7 @@ final class AppTaskStoreTests: XCTestCase {
         }
         XCTAssertFalse(columns.contains("is_archived"))
         XCTAssertFalse(columns.contains("history_hidden"))
+        XCTAssertTrue(columns.contains("site_credential_id"))
 
         var versionStatement: OpaquePointer?
         XCTAssertEqual(
@@ -645,7 +648,7 @@ final class AppTaskStoreTests: XCTestCase {
         )
         defer { sqlite3_finalize(versionStatement) }
         XCTAssertEqual(sqlite3_step(versionStatement), SQLITE_ROW)
-        XCTAssertEqual(sqlite3_column_int(versionStatement, 0), 16)
+        XCTAssertEqual(sqlite3_column_int(versionStatement, 0), 17)
     }
 
     private func makePersistableTask(destination: String) -> AppTask {

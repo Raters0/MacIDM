@@ -1240,7 +1240,10 @@ final class AppModelTests: XCTestCase {
         model.update(taskID) { $0.status = .completed }
 
         let trashed = URLBox()
-        model.trashFile = { trashed.value = $0 }
+        model.trashFile = { url in
+            trashed.value = url
+            return nil
+        }
         model.remove(taskID, fileRemoval: .moveToTrash)
 
         // 移到废纸篓走的是 Trash 通道，而不是直接删除；文件本体留在原地

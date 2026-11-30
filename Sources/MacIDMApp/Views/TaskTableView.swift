@@ -59,8 +59,10 @@ struct TaskTableView: View, Equatable {
         lhs.appearance == rhs.appearance
     }
 
+    /// Visibility through the read-time migration (legacy `status` /
+    /// `progress` → merged column; see `TaskTableColumnLayout`).
     private func isColumnVisible(_ id: String) -> Bool {
-        !appearance.hiddenColumns.contains(id)
+        TaskTableColumnLayout.isVisible(id, hiddenColumns: appearance.hiddenColumns)
     }
 
     /// Data snapshot derived synchronously in the body, with the RESULT
@@ -121,6 +123,10 @@ struct TaskTableView: View, Equatable {
 
     @ViewBuilder
     private var taskTable: some View {
+        // Every cell carries a transparent AppKit drag source
+        // (TaskFileDragSource): a mostly horizontal drag from any column
+        // drags the row's file out, a mostly vertical one is handed back to
+        // the table as rubber-band selection.
         if #available(macOS 14.4, *) {
             Table(displayedTasks, selection: $tableSelectionIDs, sortOrder: $sortOrder) {
                 TableColumn(filenameColumnTitle, value: \.filename) { task in
@@ -129,69 +135,76 @@ struct TaskTableView: View, Equatable {
                         redacted: appearance.redactFilenames
                     )
                     .modifier(TableCellLayout())
+                    .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
                 // Resizable: min keeps the column readable, ideal sets the
                 // default share; users can drag the divider freely.
                 .width(min: 170, ideal: 200)
 
-                if isColumnVisible("size") {
+                if isColumnVisible(TaskTableColumnID.size) {
                     TableColumn("大小", value: \.sortSize) { task in
                         SizeCell(live: synchronizer.liveModel(for: task.id))
-                            .modifier(TableCellLayout())
+                            .modifier(TableCellLayout(alignment: .trailing))
+                            .overlay(TaskFileDragSource(model: model, taskID: task.id))
                     }
-                    .width(min: 70, ideal: 70)
+                    .width(min: 70, ideal: 76)
+                    .alignment(.trailing)
                 }
 
-                if isColumnVisible("status") {
+                if isColumnVisible(TaskTableColumnID.statusProgress) {
                     TableColumn("状态") { task in
-                        StatusCell(live: synchronizer.liveModel(for: task.id))
+                        StatusProgressCell(live: synchronizer.liveModel(for: task.id))
                             .modifier(TableCellLayout())
+                            .overlay(TaskFileDragSource(model: model, taskID: task.id))
                     }
-                    .width(min: 80, ideal: 118)
+                    .width(min: 110, ideal: 150)
                 }
 
-                if isColumnVisible("speed") {
+                if isColumnVisible(TaskTableColumnID.speed) {
                     TableColumn("速度", value: \.sortSpeed) { task in
                         SpeedCell(
                             task: task,
                             live: synchronizer.liveModel(for: task.id)
                         )
-                        .modifier(TableCellLayout())
+                        .modifier(TableCellLayout(alignment: .trailing))
+                        .overlay(TaskFileDragSource(model: model, taskID: task.id))
                     }
-                    .width(min: 75, ideal: 75)
+                    .width(min: 75, ideal: 80)
+                    .alignment(.trailing)
                 }
 
-                if isColumnVisible("duration") {
+                if isColumnVisible(TaskTableColumnID.duration) {
                     TableColumn("下载耗时", value: \.sortDuration) { task in
                         DurationCell(
                             task: task,
                             live: synchronizer.liveModel(for: task.id)
                         )
-                        .modifier(TableCellLayout())
+                        .modifier(TableCellLayout(alignment: .trailing))
+                        .overlay(TaskFileDragSource(model: model, taskID: task.id))
                     }
                     // Wide enough for the English header "Download time".
                     .width(min: 60, ideal: 96)
+                    .alignment(.trailing)
                 }
 
-                if isColumnVisible("date") {
+                if isColumnVisible(TaskTableColumnID.date) {
                     TableColumn("日期", value: \.createdAt) { task in
                         Text(task.createdAt, format: .dateTime.month().day().hour().minute())
                             .font(.callout)
                             .foregroundStyle(.secondary)
                             .modifier(TableCellLayout())
+                            .overlay(TaskFileDragSource(model: model, taskID: task.id))
                     }
                     .width(min: 100, ideal: 124)
                 }
-
-                if isColumnVisible("progress") {
-                    TableColumn("进度") { task in
-                        ProgressCell(live: synchronizer.liveModel(for: task.id))
-                            .modifier(TableCellLayout())
-                    }
-                    .width(min: 110, ideal: 110)
-                }
             }
+            // An empty list keeps its column header but drops the zebra
+            // stripes: rows of grey bars behind 「没有匹配的任务」 read as
+            // content still loading.
+            .alternatingRowBackgrounds(displayedTasks.isEmpty ? .disabled : .enabled)
         } else {
+            // macOS 13: no per-column header alignment API; cell content is
+            // still trailing-aligned.
             Table(displayedTasks, selection: $tableSelectionIDs, sortOrder: $sortOrder) {
                 TableColumn(filenameColumnTitle, value: \.filename) { task in
                     TaskNameCell(
@@ -199,36 +212,41 @@ struct TaskTableView: View, Equatable {
                         redacted: appearance.redactFilenames
                     )
                     .modifier(TableCellLayout())
+                    .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
                 .width(min: 170, ideal: 200)
 
                 TableColumn("大小", value: \.sortSize) { task in
                     SizeCell(live: synchronizer.liveModel(for: task.id))
-                        .modifier(TableCellLayout())
+                        .modifier(TableCellLayout(alignment: .trailing))
+                        .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
-                .width(min: 70, ideal: 70)
+                .width(min: 70, ideal: 76)
 
                 TableColumn("状态") { task in
-                    StatusCell(live: synchronizer.liveModel(for: task.id))
+                    StatusProgressCell(live: synchronizer.liveModel(for: task.id))
                         .modifier(TableCellLayout())
+                        .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
-                .width(min: 80, ideal: 118)
+                .width(min: 110, ideal: 150)
 
                 TableColumn("速度", value: \.sortSpeed) { task in
                     SpeedCell(
                         task: task,
                         live: synchronizer.liveModel(for: task.id)
                     )
-                    .modifier(TableCellLayout())
+                    .modifier(TableCellLayout(alignment: .trailing))
+                    .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
-                .width(min: 75, ideal: 75)
+                .width(min: 75, ideal: 80)
 
                 TableColumn("下载耗时", value: \.sortDuration) { task in
                     DurationCell(
                         task: task,
                         live: synchronizer.liveModel(for: task.id)
                     )
-                    .modifier(TableCellLayout())
+                    .modifier(TableCellLayout(alignment: .trailing))
+                    .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
                 .width(min: 60, ideal: 96)
 
@@ -237,26 +255,30 @@ struct TaskTableView: View, Equatable {
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .modifier(TableCellLayout())
+                        .overlay(TaskFileDragSource(model: model, taskID: task.id))
                 }
                 .width(min: 100, ideal: 124)
-
-                TableColumn("进度") { task in
-                    ProgressCell(live: synchronizer.liveModel(for: task.id))
-                        .modifier(TableCellLayout())
-                }
-                .width(min: 110, ideal: 110)
             }
         }
     }
 
     var body: some View {
         Group {
-            taskTable.id(appearance.hiddenColumns)
+            taskTable
+                .id(appearance.hiddenColumns)
         }
-        // One background for every column: the table stops painting its own
-        // surface so the AppKit window background shows through, matching the
-        // sidebar and detail columns instead of rendering a lighter block.
+        // The table keeps NOT painting its own surface (no AppKit-side
+        // styling), and a plain SwiftUI color behind it supplies the base
+        // the system zebra stripes are designed for:
+        // `controlBackgroundColor` is white in light mode (identical to the
+        // white window surface, so nothing changes there) and #1E1E1E in
+        // dark. Letting the #323232 window background show through instead
+        // put the translucent odd stripes over #323232 but kept the opaque
+        // #1E1E1E even rows, a ~30-level jump between neighbours and a
+        // different pattern below the last row. A solid color only — no
+        // material — and this body never re-renders on progress ticks.
         .scrollContentBackground(.hidden)
+        .background(Color(nsColor: .controlBackgroundColor))
         // Keep the AppKit table and its header at the full list-column width.
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         // Table styling stays entirely at SwiftUI's defaults — overriding
@@ -271,6 +293,9 @@ struct TaskTableView: View, Equatable {
             // the synchronizer forwards them to the model without touching
             // this body.
             synchronizer.commitSelection(newValue)
+            // Arrow keys while Quick Look is open: refresh the preview.
+            // Returns immediately when the panel is not showing.
+            TaskQuickLookController.shared.selectionDidChange()
         }
         .onAppear {
             // Inbound channel for external selections (selectTasks): a
@@ -283,6 +308,9 @@ struct TaskTableView: View, Equatable {
             if model.selectedTaskIDs != tableSelectionIDs {
                 tableSelectionIDs = model.selectedTaskIDs
             }
+            // Space on the focused table: pause/resume or Quick Look.
+            // Idempotent; one app-wide key monitor.
+            TaskQuickLookController.shared.installSpaceKeyMonitor(model: model)
         }
         .overlay {
             if displayedTasks.isEmpty {
@@ -290,7 +318,11 @@ struct TaskTableView: View, Equatable {
                     title: appearance.tasksEmpty ? String(localized: "还没有下载任务") : String(localized: "没有匹配的任务"),
                     systemImage: appearance.tasksEmpty ? "arrow.down.doc" : "magnifyingglass",
                     description: appearance.tasksEmpty
-                        ? String(localized: "点击「添加」或拖入下载链接") : String(localized: "更改筛选条件或搜索内容")
+                        ? String(localized: "点击「添加」或拖入下载链接") : String(localized: "更改筛选条件或搜索内容"),
+                    // Same action as the titlebar 「添加」; only offered when
+                    // there are no tasks at all, not for an empty filter.
+                    actionTitle: appearance.tasksEmpty ? String(localized: "添加下载") : nil,
+                    action: { model.presentNewDownload(draft: nil) }
                 )
             }
         }
@@ -308,6 +340,8 @@ struct TaskContextMenuModifier: ViewModifier {
     /// when it opens.
     let model: AppModel
     let requestPermanentFileDeletion: (Set<UUID>) -> Void
+    /// The window's undo manager: 「仅删除记录」 registers here.
+    @Environment(\.undoManager) private var undoManager
 
     func body(content: Content) -> some View {
         content.contextMenu(forSelectionType: UUID.self) { selection in
@@ -353,6 +387,15 @@ struct TaskContextMenuModifier: ViewModifier {
                 .disabled(task.status != .completed)
             Button("在访达中显示") { model.revealInFinder(task.id) }
                 .disabled(task.status != .completed)
+        }
+        if tasks.contains(where: { TaskFileAccessPolicy.availableFileURL(for: $0) != nil }) {
+            Button("快速查看") {
+                // The menu acts on the clicked rows; preview exactly those.
+                model.selectTasks(Set(tasks.map(\.id)))
+                TaskQuickLookController.shared.show(model: model)
+            }
+        }
+        if tasks.count == 1, let task = tasks.first {
             Button("复制文件路径") { model.copyDestinationPath(task.id) }
             Button("重新下载") { model.reDownload(task.id) }
                 .disabled(task.status != .completed || task.isCLIManaged)
@@ -383,11 +426,11 @@ struct TaskContextMenuModifier: ViewModifier {
         )
         Divider()
         Button("仅删除记录", role: .destructive) {
-            for id in removableIDs { model.remove(id) }
+            model.removeRecords(removableIDs, undoManager: undoManager)
         }
         .disabled(removableIDs.isEmpty)
         Button("移到废纸篓", role: .destructive) {
-            for id in removableIDs { model.remove(id, fileRemoval: .moveToTrash) }
+            model.removeRecords(removableIDs, fileRemoval: .moveToTrash, undoManager: undoManager)
         }
         .disabled(removableIDs.isEmpty || !model.hasRemovableFiles(removableIDs))
         Button("彻底删除…", role: .destructive) {

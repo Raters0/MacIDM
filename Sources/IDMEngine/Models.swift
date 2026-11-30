@@ -70,11 +70,21 @@ public struct DownloadRequestContext: Sendable, Equatable {
     public let cookie: String?
     public let referer: String?
     public let userAgent: String?
+    public let authorization: String?
+    private let authorizationOriginURL: URL?
 
-    public init(cookie: String? = nil, referer: String? = nil, userAgent: String? = nil) {
+    public init(
+        cookie: String? = nil,
+        referer: String? = nil,
+        userAgent: String? = nil,
+        authorization: String? = nil,
+        authorizationOriginURL: URL? = nil
+    ) {
         self.cookie = cookie
         self.referer = referer
         self.userAgent = userAgent
+        self.authorization = authorization
+        self.authorizationOriginURL = authorizationOriginURL
     }
 
     public func apply(to request: inout URLRequest, boundTo originalURL: URL) {
@@ -84,6 +94,12 @@ public struct DownloadRequestContext: Sendable, Equatable {
             && request.url?.scheme?.lowercased() == "http"
         // Cookies are sensitive credentials: only send same-origin.
         if sameOrigin, let cookie { request.setValue(cookie, forHTTPHeaderField: "Cookie") }
+        if let authorization,
+            let origin = (authorizationOriginURL ?? originalURL).httpOrigin,
+            request.url?.httpOrigin == origin
+        {
+            request.setValue(authorization, forHTTPHeaderField: "Authorization")
+        }
         // Referer/UA are not sensitive and media CDNs (bilibili, YouTube)
         // require them cross-origin to avoid 403. The Referer here is the
         // explicitly declared page referrer from the request context — we
@@ -120,8 +136,15 @@ public struct DownloadRequestContext: Sendable, Equatable {
 }
 
 extension URL {
+    public func isSameHTTPOrigin(as other: URL) -> Bool {
+        guard let origin = httpOrigin else { return false }
+        return origin == other.httpOrigin
+    }
+
     var httpOrigin: String? {
-        guard let scheme = scheme?.lowercased(), let host = host?.lowercased() else { return nil }
+        guard let scheme = scheme?.lowercased(), scheme == "http" || scheme == "https",
+            let host = host?.lowercased(), !host.isEmpty
+        else { return nil }
         let normalizedPort = port ?? (scheme == "https" ? 443 : 80)
         return "\(scheme)://\(host):\(normalizedPort)"
     }

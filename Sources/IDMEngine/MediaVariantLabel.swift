@@ -6,15 +6,27 @@ import Foundation
 /// Raw fields (e.g. codecs) are still passed through unchanged for deduplication and
 /// downloading; this formatter only builds the display string.
 public enum MediaVariantLabel {
-    /// Maps a codecs string to a readable codec-family name (first comma-separated entry).
+    /// Maps a codecs string to a readable codec-family name. A CODECS list names the video
+    /// track first by convention, but some sites (X/Twitter HLS: `mp4a.40.2,avc1.640020`)
+    /// list audio first, so the first video entry wins; otherwise the first entry decides.
     /// Unknown codecs return nil; callers should omit the slot instead of showing a FourCC
     /// such as avc1.640033.
     public static func family(forCodecs codecs: String?) -> String? {
         guard let codecs else { return nil }
-        let primary =
-            codecs.split(separator: ",").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
-        guard !primary.isEmpty else { return nil }
-        let lower = primary.lowercased()
+        let families = codecs.split(separator: ",").map { singleFamily(String($0)) }
+        // An unrecognized first entry (`vp8,opus`) is an unknown video codec: the audio
+        // family must not stand in for it.
+        if let video = families.compactMap({ $0 }).first(where: { videoFamilies.contains($0) }) {
+            return video
+        }
+        return families.first ?? nil
+    }
+
+    private static let videoFamilies: Set<String> = ["H.264", "H.265", "AV1", "VP9"]
+
+    private static func singleFamily(_ codec: String) -> String? {
+        let lower = codec.trimmingCharacters(in: .whitespaces).lowercased()
+        guard !lower.isEmpty else { return nil }
         if lower.hasPrefix("avc1") { return "H.264" }
         if lower.hasPrefix("hev1") || lower.hasPrefix("hvc1") { return "H.265" }
         if lower.hasPrefix("av01") { return "AV1" }
@@ -56,7 +68,9 @@ public enum MediaVariantLabel {
     ) -> String {
         var parts: [String] = []
         if let resolution = resolution(width: width, height: height) { parts.append(resolution) }
-        if let fps, fps > 0 { parts.append("\(Int(fps.rounded()))fps") }
+        if let fps, let rounded = Int(exactly: fps.rounded()), rounded > 0 {
+            parts.append("\(rounded)fps")
+        }
         if let family = family(forCodecs: codecs) { parts.append(family) }
         if let bitrate = bitrate(bandwidth) { parts.append(bitrate) }
         return parts.joined(separator: " · ")

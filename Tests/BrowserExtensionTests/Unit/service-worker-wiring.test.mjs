@@ -231,25 +231,37 @@ test("Service Worker 根因反事实验证: 缺失 applyM4sPairing 时必须捕�
   );
 });
 
-test("cold JIT injection loads the presentation dependency used by overlay", async () => {
+test("cold JIT injection loads the bootstrap; the overlay bundle stays on demand", async () => {
+  // Updated deliberately with the on-demand page UI (chrome-extension-spec
+  // §4/§5.5): the cold path injects the manifest bootstrap plus the site
+  // caches, never overlay.js or a locale catalog.
   const match = serviceWorkerSource.match(/async function ensureContentScript\(tabId\) \{[\s\S]*?\n\}/);
   assert.ok(match);
+  const files = await import("../../../BrowserExtension/chrome/src/background/content-script-files.js");
   let injected;
   const injections = [];
-  const worker = vm.createContext({ chrome: { scripting: { executeScript: async (options) => { injections.push(options); injected = options.files; } } } });
+  const worker = vm.createContext({
+    CONTENT_BOOTSTRAP_FILES: files.CONTENT_BOOTSTRAP_FILES,
+    SITE_CONTENT_SCRIPT_FILES: files.SITE_CONTENT_SCRIPT_FILES,
+    chrome: { scripting: { executeScript: async (options) => { injections.push(options); injected = options.files; } } },
+  });
   vm.runInContext(match[0], worker);
   await worker.ensureContentScript(42);
   assert.equal(injections[0].world, "MAIN");
   assert.deepEqual(Array.from(injections[0].files), ["src/content/media-source-observer.js"]);
-  assert.ok(injected.indexOf("src/content/media-element-scope.js") < injected.indexOf("src/content/overlay.js"));
+  injected = Array.from(injected);
+  for (const file of files.CONTENT_BOOTSTRAP_FILES) assert.ok(injected.includes(file), file);
+  for (const file of files.SITE_CONTENT_SCRIPT_FILES) {
+    assert.ok(injected.indexOf(file) < injected.indexOf("src/content/content-script.js"), file);
+  }
+  for (const file of [...files.PAGE_UI_FILES, ...Object.values(files.LOCALE_FILES)]) {
+    assert.ok(!injected.includes(file), `${file} must stay on demand`);
+  }
+  // The overlay bundle loads its own presentation dependency before overlay.js.
+  assert.ok(files.PAGE_UI_FILES.indexOf("src/shared/media-presentation.js") < files.PAGE_UI_FILES.indexOf("src/content/overlay.js"));
   const page = vm.createContext({ URL, console });
-  for (const file of injected) {
-    if (file === "src/content/overlay.js") break;
-    // The DOM observers are covered by their own browser harness. Load the
-    // actual shared dependencies from the production JIT list into a cold VM.
-    if (["src/shared/media-utils.js", "src/shared/youtube-format-utils.js", "src/shared/media-presentation.js", "src/content/media-element-scope.js"].includes(file)) {
-      vm.runInContext(fs.readFileSync(path.resolve(chromeRoot, file), "utf8"), page);
-    }
+  for (const file of ["src/shared/media-utils.js", "src/shared/youtube-format-utils.js", "src/shared/media-presentation.js", "src/content/media-element-scope.js"]) {
+    vm.runInContext(fs.readFileSync(path.resolve(chromeRoot, file), "utf8"), page);
   }
   assert.equal(typeof page.MacIDMMediaElementScope.filterCandidates, "function");
   const overlay = fs.readFileSync(path.resolve(chromeRoot, "src/content/overlay.js"), "utf8");
@@ -257,6 +269,14 @@ test("cold JIT injection loads the presentation dependency used by overlay", asy
   assert.ok(candidateKey);
   vm.runInContext(candidateKey[0], page);
   assert.equal(page.candidateKey({ url: "https://example.test/movie.mp4" }), "https://example.test/movie.mp4");
+});
+
+test("page UI requests are routed to the injector before other handlers", () => {
+  const listenerStart = serviceWorkerSource.indexOf("chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {");
+  assert.ok(listenerStart > 0);
+  const routed = serviceWorkerSource.indexOf("message?.type === PAGE_UI_REQUEST_TYPE", listenerStart);
+  assert.ok(routed > listenerStart && routed < serviceWorkerSource.indexOf('"takeover.modifierClick"', listenerStart));
+  assert.match(serviceWorkerSource, /pageUIInjector\s*\.handleRequest\(message, sender\)/);
 });
 
 // ============================================================================

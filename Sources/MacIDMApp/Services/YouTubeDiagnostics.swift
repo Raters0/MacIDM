@@ -113,7 +113,7 @@ enum YouTubeOutputSanitizer {
     /// Regular-log excerpts sanitize broadly: any credential-looking
     /// key/value has its value wiped.
     private static let credentialPattern =
-        #"(?i)\b(authorization|password|passwd|token|bearer|x-api-key|sid|session)\b(\s*[:=]\s*)("(?:[^"]*)"|(?:bearer\s+)?[^\s;,]+)"#
+        #"(?i)\b(authorization|password|passwd|token|bearer|x-api-key|sid|session)\b(\s*[:=]\s*)("(?:[^"]*)"|(?:(?:bearer|basic|digest)\s+)?[^\s;,]+)"#
     /// The private log sanitizes only explicit credential-class fields
     /// (Cookie headers, Authorization, proxy authentication, API keys,
     /// bridge tokens, passwords); a fully signed URL must not be rewritten

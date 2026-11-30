@@ -30,6 +30,8 @@ import { isProbeableCandidate, fetchProbeDirect } from "./size-probe.js";
 import { SizeProbeScheduler, PROBE_PRIORITY } from "./size-probe-scheduler.js";
 import { SniffBudgetCoordinator } from "./sniff-budget-coordinator.js";
 import { YouTubeInspectionCoordinator } from "./youtube-inspection-coordinator.js";
+import { CONTENT_BOOTSTRAP_FILES, SITE_CONTENT_SCRIPT_FILES } from "./content-script-files.js";
+import { createPageUIInjector, PAGE_UI_REQUEST_TYPE } from "./page-ui-injector.js";
 import {
   ProbeEvidenceLedger,
   decideAutoProbe,
@@ -43,7 +45,11 @@ import {
   rememberBackgroundCandidate,
   takeBackgroundCandidates,
 } from "./media-observation.js";
-import { isBodyCarryingMethod } from "./rules.js";
+import {
+  isBodyCarryingMethod,
+  normalizeModifierURL,
+  TakeoverModifierLedger,
+} from "./rules.js";
 
 const nativeClient = new NativeClient();
 const MAX_DOWNLOAD_ALL_LINKS = 1_000;
@@ -185,6 +191,7 @@ const provideRequestContext = async (item) => {
   }
   return context;
 };
+const takeoverModifiers = new TakeoverModifierLedger();
 const controller = new TakeoverController({
   downloads: chrome.downloads,
   storage: chrome.storage,
@@ -193,6 +200,8 @@ const controller = new TakeoverController({
   profileIDProvider: getProfileID,
   requestContextProvider: provideRequestContext,
   nonGetURLProvider: () => pruneAndReturnNonGetURLs(),
+  takeoverSkipProvider: (item) => takeoverModifiers.shouldSkip(item),
+  modifierSettleDelayMs: 50,
   notifier: (title, message) => {
     chrome.notifications
       .create({
@@ -314,6 +323,7 @@ chrome.runtime.onConnect.addListener((port) => {
 });
 
 chrome.tabs.onRemoved.addListener((tabId) => {
+  takeoverModifiers.clearTab(tabId);
   mediaCandidatesByTab.delete(tabId);
   probeEvidence.handleTabRemoved(tabId);
   youTubeInspectionCoordinator.handleTabRemoved(tabId);
@@ -402,7 +412,57 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   }
 });
 
+// On-demand page UI (chrome-extension-spec §4/§5.5): the overlay bundle and
+// the active locale catalog are injected into a document only once it has a
+// media candidate to show.
+const pageUIInjector = createPageUIInjector({
+  executeScript: (options) => chrome.scripting.executeScript(options),
+  runtimeId: chrome.runtime.id,
+});
+
 chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
+  if (message?.type === PAGE_UI_REQUEST_TYPE) {
+    pageUIInjector
+      .handleRequest(message, sender)
+      .then(sendResponse, () => sendResponse({ ok: false }));
+    return true;
+  }
+  if (message?.type === "takeover.modifierClick") {
+    const tabId = sender?.tab?.id;
+    const url = normalizeModifierURL(message.url);
+    const referrer = normalizeModifierURL(sender?.url);
+    if (!url || !referrer || !Number.isInteger(tabId) || tabId < 0) {
+      sendResponse({ ok: false });
+      return false;
+    }
+    if (message.action === "skip") {
+      sendResponse({ ok: takeoverModifiers.recordSkip(tabId, url, referrer) });
+      return false;
+    }
+    if (message.action !== "force") {
+      sendResponse({ ok: false });
+      return false;
+    }
+    explicitEnqueue.enqueue({
+      url,
+      referrer,
+      tabId,
+      pageTitle: sender?.tab?.title,
+      interactive: true,
+    })
+      .then((payload) => sendResponse({ ok: true, ...payload }))
+      .catch(async (error) => {
+        chrome.notifications.create({
+          type: "basic",
+          iconUrl: chrome.runtime.getURL("icons/icon-128.png"),
+          title: t("serviceWorker.forceDownloadFailed"),
+          message: t("serviceWorker.forceDownloadRetry"),
+        }).catch(() => {});
+        await recordSafeError(error);
+        sendResponse({ ok: false, message: safeDiagnostic(error).message });
+      });
+    return true;
+  }
   if (message?.type === "popup.status") {
     popupStatus()
       .then(sendResponse)
@@ -525,7 +585,9 @@ chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         url: authorizeURL,
         type: "popup",
         width: 400,
-        height: 240,
+        // Outer size: the macOS title bar takes ~28px; the page needs ~230px
+        // (more for a three-line English description and a status line).
+        height: 300,
         focused: true,
       });
       if (win && Number.isInteger(win.id)) pendingAuthorizeWindows.set(tabId, win.id);
@@ -955,23 +1017,13 @@ async function ensureContentScript(tabId) {
     world: "MAIN",
     files: ["src/content/media-source-observer.js"],
   });
+  // Cold JIT: the same bootstrap as the manifest. Site caches must precede
+  // content-script.js; the overlay bundle and locale catalog stay on demand.
+  const files = [...CONTENT_BOOTSTRAP_FILES];
+  files.splice(files.indexOf("src/content/content-script.js"), 0, ...SITE_CONTENT_SCRIPT_FILES);
   await chrome.scripting.executeScript({
     target: { tabId, allFrames: true },
-    files: [
-      "src/shared/media-utils.js",
-      "src/shared/youtube-format-utils.js",
-      "src/shared/media-presentation.js",
-      "src/shared/sniff-governance.js",
-      "src/shared/category.js",
-      "src/shared/i18n.js",
-      "src/shared/locale-zh-cn.js",
-      "src/shared/locale-en.js",
-      "src/shared/panel-ui.js",
-      "src/content/discovery.js",
-      "src/content/content-script.js",
-      "src/content/media-element-scope.js",
-      "src/content/overlay.js",
-    ],
+    files,
   });
 }
 

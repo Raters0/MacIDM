@@ -29,8 +29,8 @@ extension SettingsView {
                     .pointerCursorOnHover()
                 if let error = launchAtLoginError {
                     Text(error)
-                        .font(.caption)
-                        .foregroundStyle(.red)
+                        .font(AppTheme.Typography.caption)
+                        .foregroundStyle(AppTheme.dangerText)
                         .multilineTextAlignment(.trailing)
                 }
             }
@@ -53,21 +53,27 @@ extension SettingsView {
     // MARK: - Sections
 
     var downloadSection: some View {
-        settingsSection("下载") {
-            settingRow("每个任务最大并行请求") {
-                Stepper(value: $settings.maximumParallelRequests, in: 1...64) {
-                    Text("\(settings.maximumParallelRequests)")
-                        .monospacedDigit()
-                }
-                .pointerCursorOnHover()
+        // Untitled card: the "下载" page header right above already names it.
+        settingsSection("下载", showsTitle: false) {
+            settingRow(
+                "单个文件的连接数",
+                description: "单个文件同时使用的连接数；过高可能被网站限速或拒绝。"
+            ) {
+                AppNumberStepper(
+                    value: $settings.maximumParallelRequests,
+                    in: 1...64,
+                    unit: "个连接",
+                    accessibilityLabel: Text("单个文件的连接数")
+                )
             }
             rowDivider
             settingRow("同时下载任务数") {
-                Stepper(value: $settings.simultaneousDownloads, in: 1...10) {
-                    Text("\(settings.simultaneousDownloads)")
-                        .monospacedDigit()
-                }
-                .pointerCursorOnHover()
+                AppNumberStepper(
+                    value: $settings.simultaneousDownloads,
+                    in: 1...10,
+                    unit: "个任务",
+                    accessibilityLabel: Text("同时下载任务数")
+                )
             }
             rowDivider
             settingRow("全局限速") {
@@ -78,13 +84,19 @@ extension SettingsView {
                         format: .number
                     )
                     .frame(width: 80)
-                    .textFieldStyle(.roundedBorder)
+                    .textFieldStyle(AppFieldStyle())
                     Text("KB/s（0 为不限）")
                         .foregroundStyle(.secondary)
                 }
             }
             rowDivider
             toggleRow("新任务自动开始下载", isOn: $settings.autoStartDownloads)
+            rowDivider
+            toggleRow(
+                "下载时防止电脑休眠",
+                description: "有任务正在下载或处理时阻止系统自动休眠；显示器仍可关闭，没有活动任务时不起作用。",
+                isOn: $settings.preventSleepDuringTransfers
+            )
             rowDivider
             toggleRow(
                 "按分类保存到子文件夹",
@@ -100,6 +112,8 @@ extension SettingsView {
                     Button("选择…", action: chooseDirectory)
                 }
             }
+        } footer: {
+            EmptyView()
         }
     }
 
@@ -145,22 +159,15 @@ extension SettingsView {
                 description: "全部任务结束后弹出倒计时确认窗，可随时取消；睡眠或关机需要系统授权。",
                 controlColumnWidth: SettingsMetrics.mediumControlColumn
             ) {
-                Picker("", selection: $settings.completionAction) {
-                    ForEach(SystemCompletionAction.allCases, id: \.self) { action in
-                        Text(action.title).tag(action)
-                    }
-                }
-                .labelsHidden()
-                .pickerStyle(.menu)
-                .accessibilityLabel("全部下载完成后")
-                .pointerCursorOnHover()
-                .foregroundStyle(
-                    activeColorScheme == .dark ? Color.white : Color.primary
-                )
-                // NSPopUpButton caches its title/arrow appearance. Recreate
-                // it when the in-app theme changes instead of retaining the
-                // light-mode black foreground in a dark settings sheet.
-                .id("completion-action-\(settings.colorScheme.rawValue)")
+                AppMenuPicker(
+                    selection: $settings.completionAction,
+                    options: SystemCompletionAction.allCases,
+                    accessibilityLabel: "全部下载完成后",
+                    // Fits the longest choice in the current language instead
+                    // of a fixed width sized for the English titles.
+                    width: AppMenuPicker<SystemCompletionAction>.width(
+                        fitting: SystemCompletionAction.allCases.map(\.title))
+                ) { $0.title }
             }
         }
     }
@@ -177,15 +184,18 @@ extension SettingsView {
                                 .font(.system(size: 26, weight: .light))
                                 .frame(height: 44)
                             Text(scheme.title)
-                                .font(.body.weight(.medium))
+                                .font(AppTheme.Typography.body.weight(.medium))
                             Image(systemName: settings.colorScheme == scheme ? "checkmark.circle.fill" : "circle")
                                 .foregroundStyle(settings.colorScheme == scheme ? AppTheme.accent : Color.secondary)
                         }
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 18)
+                        // Tiles sit inside the raised card, so unselected ones
+                        // use the recessed base fill to stay visible; the
+                        // selected tile keeps the soft accent selection.
                         .background(
-                            settings.colorScheme == scheme ? AppTheme.accent.opacity(0.08) : Color.clear,
-                            in: RoundedRectangle(cornerRadius: 10)
+                            settings.colorScheme == scheme ? AppTheme.selectionFill : AppTheme.surfaceBase,
+                            in: RoundedRectangle(cornerRadius: AppTheme.cornerRadius, style: .continuous)
                         )
                         .contentShape(Rectangle())
                     }

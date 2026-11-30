@@ -39,59 +39,132 @@ struct QueueSettingsSheet: View {
         "周一", "周二", "周三", "周四", "周五", "周六", "周日",
     ]
 
+    /// Fixed-size sheet: a window title, the two settings sections as
+    /// raised cards in a scroll view (the expanded schedule never pushes the
+    /// buttons off the sheet), and a pinned action strip on the sidebar layer.
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 0) {
             Text("队列设置")
-                .font(.headline)
+                .font(AppTheme.Typography.title)
+                .padding(.horizontal, AppTheme.Spacing.xl - 4)
+                .padding(.top, AppTheme.Spacing.lg + 4)
+                .padding(.bottom, AppTheme.Spacing.md)
 
-            Form {
-                Section("基本") {
-                    TextField("名称", text: $draft.name)
-                    Stepper(value: $draft.concurrency, in: AppQueue.concurrencyRange) {
-                        Text("同时下载数：\(draft.concurrency)")
-                    }
-                    .pointerCursorOnHover()
-                    Picker("顺序", selection: $draft.orderMode) {
-                        Text("优先级优先").tag(AppQueue.OrderMode.priority)
-                        Text("先来先下").tag(AppQueue.OrderMode.fifo)
-                    }
-                    .pointerCursorOnHover()
-                    Toggle("队列清空后自动暂停", isOn: $draft.stopOnEmpty)
-                        .pointerCursorOnHover()
+            ScrollView {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.lg) {
+                    basicSection
+                    scheduleSection
                 }
-                Section("定时调度") {
-                    Toggle("启用定时开始/停止", isOn: $draft.scheduleEnabled)
-                        .pointerCursorOnHover()
-                    if draft.scheduleEnabled {
-                        dayPicker
-                        scheduleTimePickers
-                        Text("窗口外队列自动暂停；窗口开始时自动继续已暂停的任务。")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
+                .padding(.horizontal, AppTheme.Spacing.xl - 4)
+                .padding(.bottom, AppTheme.Spacing.lg)
             }
-            .formStyle(.grouped)
+            .background(LightScrollerConfigurator())
 
-            HStack {
-                Spacer()
-                Button("取消") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                Button("保存") { save() }
-                    .buttonStyle(FlatHoverButtonStyle(prominent: true))
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
+            footer
         }
         .buttonStyle(FlatHoverButtonStyle())
-        .padding(20)
+        .toggleStyle(AppSwitchToggleStyle())
         .frame(width: 460, height: 520)
+        .appWindowSurface()
+    }
+
+    private var basicSection: some View {
+        FlatSectionCard("基本") {
+            settingRow("名称") {
+                TextField("名称", text: $draft.name)
+                    .textFieldStyle(AppFieldStyle())
+                    .frame(width: 220)
+            }
+            settingRow("同时下载数") {
+                AppNumberStepper(
+                    value: $draft.concurrency,
+                    in: AppQueue.concurrencyRange,
+                    accessibilityLabel: Text("同时下载数：\(draft.concurrency)")
+                )
+            }
+            settingRow("顺序") {
+                AppMenuPicker(
+                    selection: $draft.orderMode,
+                    options: [AppQueue.OrderMode.priority, .fifo],
+                    accessibilityLabel: "顺序",
+                    width: 160
+                ) { mode in
+                    switch mode {
+                    case .priority: String(localized: "优先级优先")
+                    case .fifo: String(localized: "先来先下")
+                    }
+                }
+            }
+            settingRow("队列清空后自动暂停") {
+                Toggle("", isOn: $draft.stopOnEmpty)
+                    .labelsHidden()
+                    .accessibilityLabel(Text("队列清空后自动暂停"))
+                    .pointerCursorOnHover()
+            }
+        }
+    }
+
+    private var scheduleSection: some View {
+        FlatSectionCard("定时调度") {
+            settingRow("启用定时开始/停止") {
+                Toggle("", isOn: $draft.scheduleEnabled)
+                    .labelsHidden()
+                    .accessibilityLabel(Text("启用定时开始/停止"))
+                    .pointerCursorOnHover()
+            }
+            if draft.scheduleEnabled {
+                dayPicker
+                scheduleTimePickers
+                Text("窗口外队列自动暂停；窗口开始时自动继续已暂停的任务。")
+                    .font(AppTheme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    /// Pinned bottom action strip (sidebar layer, hairline top edge) with
+    /// the sheet's single prominent action.
+    private var footer: some View {
+        HStack(spacing: AppTheme.Spacing.sm) {
+            Spacer()
+            Button("取消") { dismiss() }
+                .keyboardShortcut(.cancelAction)
+            Button("保存") { save() }
+                .buttonStyle(FlatHoverButtonStyle(prominent: true))
+                .keyboardShortcut(.defaultAction)
+                .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+        }
+        .padding(.horizontal, AppTheme.Spacing.xl - 4)
+        .padding(.vertical, AppTheme.Spacing.md)
+        .background(AppTheme.surfaceSidebar)
+        .overlay(alignment: .top) {
+            Rectangle()
+                .fill(AppTheme.hairline)
+                .frame(height: 1)
+        }
+    }
+
+    /// One labeled row inside a section card: the label leads, the control
+    /// trails. Controls keep their own title (hidden) for VoiceOver.
+    private func settingRow(
+        _ title: LocalizedStringKey,
+        @ViewBuilder control: () -> some View
+    ) -> some View {
+        HStack(spacing: AppTheme.Spacing.md) {
+            Text(title)
+                .font(AppTheme.Typography.body)
+            Spacer(minLength: AppTheme.Spacing.sm)
+            control()
+        }
+        .frame(minHeight: 24)
     }
 
     private var dayPicker: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("重复日")
-            HStack(spacing: 4) {
+                .font(AppTheme.Typography.body)
+            HStack(spacing: AppTheme.Spacing.xs) {
                 ForEach(0..<7, id: \.self) { index in
                     let isOn = draft.scheduleDays & (1 << index) != 0
                     Button(Self.dayNames[index]) {
@@ -111,6 +184,7 @@ struct QueueSettingsSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
                 Text("开始")
+                    .font(AppTheme.Typography.body)
                 minutePicker(
                     selection: Binding(
                         get: { draft.scheduleStartMinutes },
@@ -124,6 +198,7 @@ struct QueueSettingsSheet: View {
                         set: { draft.scheduleStopMinutes = $0 ? 1439 : nil }
                     )
                 )
+                .font(AppTheme.Typography.body)
                 .pointerCursorOnHover()
                 if let stop = draft.scheduleStopMinutes {
                     minutePicker(
@@ -137,14 +212,13 @@ struct QueueSettingsSheet: View {
     }
 
     private func minutePicker(selection: Binding<Int>) -> some View {
-        Picker("", selection: selection) {
-            ForEach(Array(stride(from: 0, through: 1439, by: 15)), id: \.self) { minutes in
-                Text(String(format: "%02d:%02d", minutes / 60, minutes % 60)).tag(minutes)
-            }
+        AppMenuPicker(
+            selection: selection,
+            options: Array(stride(from: 0, through: 1439, by: 15)),
+            width: 96
+        ) { minutes in
+            String(format: "%02d:%02d", minutes / 60, minutes % 60)
         }
-        .labelsHidden()
-        .frame(maxWidth: 96)
-        .pointerCursorOnHover()
     }
 
     private func save() {
@@ -177,7 +251,7 @@ private struct DayToggleChipStyle: ButtonStyle {
 
     func makeBody(configuration: Configuration) -> some View {
         configuration.label
-            .font(.callout)
+            .font(AppTheme.Typography.body)
             .foregroundStyle(isOn ? AppTheme.accent : Color.secondary)
             .frame(maxWidth: .infinity, minHeight: 26)
             .background(
