@@ -8,10 +8,10 @@ import SwiftUI
 struct ResolvedAddressRow: View {
     let address: String
     var isEditDisabled = false
-    let onEdit: @MainActor () -> Void
+    let onEdit: () -> Void
     /// Fired when expansion changes the row's height so the hosting window
     /// can re-fit itself.
-    var onLayoutChange: (@MainActor () -> Void)? = nil
+    var onLayoutChange: (() -> Void)? = nil
     @State private var isExpanded = false
 
     var body: some View {
