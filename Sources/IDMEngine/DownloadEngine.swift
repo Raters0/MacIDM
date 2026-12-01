@@ -87,6 +87,34 @@ public actor DownloadEngine {
         try checkRetryControl(control)
     }
 
+    /// Picks the root-cause error from a failed concurrent transfer group.
+    /// User-requested pause/cancel always wins; otherwise any non-cancellation
+    /// failure beats sibling `IDMError.cancelled`, `CancellationError`, or
+    /// `URLError.cancelled` thrown after `group.cancelAll()`.
+    static func selectFailureError(
+        primary: Error,
+        drained: [Error],
+        control: DownloadControl
+    ) -> (error: Error, userCancelled: Bool) {
+        switch control {
+        case .pause:
+            return (IDMError.paused, false)
+        case .cancel:
+            return (IDMError.cancelled, true)
+        case .continue:
+            let candidates = [primary] + drained
+            let nonCancelled = candidates.first { !isCancellationError($0) }
+            return (nonCancelled ?? primary, false)
+        }
+    }
+
+    private static func isCancellationError(_ error: Error) -> Bool {
+        if error is CancellationError { return true }
+        if case IDMError.cancelled = error { return true }
+        if let urlError = error as? URLError, urlError.code == .cancelled { return true }
+        return false
+    }
+
     private func downloadOnce(
         _ request: DownloadRequest,
         control: @escaping @Sendable () -> DownloadControl,
@@ -509,34 +537,18 @@ public actor DownloadEngine {
                 throw IDMError.sidecarCorrupt
             }
         } catch {
-            collectedErrors.append(error)
             // Root-cause selection: the control token is the single source
             // of truth for user intent. Only treat the run as cancelled when
             // the user actually requested cancellation — a sibling's
-            // .cancelled propagated through the TaskGroup must not override
-            // a real failure. Non-cancellation errors always win over
-            // .cancelled so a transient network blip is never misread as a
-            // user cancel (which would delete the sidecar).
-            let reportedError: Error
-            let userCancelled: Bool
-            switch control() {
-            case .pause:
-                reportedError = IDMError.paused
-                userCancelled = false
-            case .cancel:
-                reportedError = IDMError.cancelled
-                userCancelled = true
-            case .continue:
-                // Prefer any non-.cancelled error over a .cancelled one so
-                // the real root cause surfaces instead of a sibling's
-                // cancellation.
-                let nonCancelled = collectedErrors.first {
-                    if case IDMError.cancelled = $0 { return false }
-                    return true
-                }
-                reportedError = nonCancelled ?? error
-                userCancelled = false
-            }
+            // .cancelled or Swift CancellationError propagated through the
+            // TaskGroup must not override a real failure. Non-cancellation
+            // errors always win so a transient network blip or redirect
+            // mismatch is never misread as a cancellation.
+            let (reportedError, userCancelled) = Self.selectFailureError(
+                primary: error,
+                drained: collectedErrors,
+                control: control()
+            )
             let phase: String
             if case IDMError.paused = reportedError {
                 phase = "paused"

@@ -373,6 +373,34 @@ final class DownloadEngineTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: destination), Data("onetwo".utf8))
         XCTAssertFalse(result.resumed, "a corrupt resume record must never be resumed on top of")
     }
+
+    func testSelectFailureErrorIgnoresSiblingCancellationErrors() {
+        // When a sibling throws Swift CancellationError during group.cancelAll()
+        // drain, the real IDMError must still surface rather than being shadowed.
+        let drainedCancel = DownloadEngine.selectFailureError(
+            primary: IDMError.resourceChanged,
+            drained: [CancellationError(), IDMError.cancelled, URLError(.cancelled)],
+            control: .continue
+        )
+        XCTAssertEqual((drainedCancel.error as? IDMError)?.code, IDMError.resourceChanged.code)
+        XCTAssertFalse(drainedCancel.userCancelled)
+
+        let primaryCancel = DownloadEngine.selectFailureError(
+            primary: CancellationError(),
+            drained: [IDMError.cancelled, IDMError.resourceChanged],
+            control: .continue
+        )
+        XCTAssertEqual((primaryCancel.error as? IDMError)?.code, IDMError.resourceChanged.code)
+        XCTAssertFalse(primaryCancel.userCancelled)
+
+        let userCancel = DownloadEngine.selectFailureError(
+            primary: IDMError.resourceChanged,
+            drained: [],
+            control: .cancel
+        )
+        XCTAssertEqual((userCancel.error as? IDMError)?.code, IDMError.cancelled.code)
+        XCTAssertTrue(userCancel.userCancelled)
+    }
 }
 
 /// Thread-safe control that flips to `.pause` once the observed progress
